@@ -52,7 +52,7 @@ def main() -> int:
             raise ErroDSL("entrada, saída e arquivo intermediário devem ter caminhos distintos")
         if args.comando == "importar":
             fonte = importar(args.entrada)
-            validar(Parser(fonte).programa(), {})
+            validar(Parser(fonte).arquivo(), {})
             args.saida.write_text(fonte, encoding="utf-8")
         else:
             if args.comando == "converter":

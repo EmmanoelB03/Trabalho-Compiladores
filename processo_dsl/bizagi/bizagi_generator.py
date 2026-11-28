@@ -222,16 +222,9 @@ class BizagiGenerator:
         return diag_buf.getvalue()
 
     def save(self, path: str):
-        diag_bytes = self.make_diag_bytes()
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zb:
-            zb.writestr(f"{self.diagram_id}.diag", diag_bytes)
-            zb.writestr("ModelInfo.xml", self._xml_model_info())
-            zb.writestr("Participants.xml",
-                b'<?xml version="1.0" encoding="utf-8"?>'
-                b'<Participants xmlns="http://www.wfmc.org/2009/XPDL2.2" />')
-            zb.writestr("Preferences.bpp",
-                b'<?xml version="1.0" encoding="utf-8"?>'
-                b'<ProjectPreferences><VersionFile version="3" /></ProjectPreferences>')
+        projeto = BizagiProject()
+        projeto.add(self)
+        projeto.save(path)
 
     def _xml_model_info(self) -> bytes:
         return (
@@ -284,8 +277,6 @@ class BizagiGenerator:
         NS = self.NS
         a_el = ET.SubElement(parent, f"{{{NS}}}Activity", {"Id": a.id, "Name": a.name})
         tag_lower = a.activity_type.lower()
-        if "link" in str(a.event_sub_type).lower() or "intermediate" in tag_lower:
-            print(f"[DEBUG] activity='{a.name}' type='{a.activity_type}' is_throw={a.is_throw} sub_type='{a.event_sub_type}'")
         info = next((v for k, v in ACTIVITY_MAP.items() if k in tag_lower), ACTIVITY_MAP["usertask"])
         tag_type, sub_tag, border, fill, def_w, def_h = info
 
@@ -312,8 +303,11 @@ class BizagiGenerator:
                     ET.SubElement(sub_el, f"{{{NS}}}{a.event_sub_type}")
         else:
             impl = ET.SubElement(a_el, f"{{{NS}}}Implementation")
-            tk   = ET.SubElement(impl, f"{{{NS}}}Task")
-            ET.SubElement(tk, f"{{{NS}}}{sub_tag}")
+            if a.subflow_id:
+                ET.SubElement(impl, f"{{{NS}}}SubFlow", {"Id": a.subflow_id})
+            else:
+                tk = ET.SubElement(impl, f"{{{NS}}}Task")
+                ET.SubElement(tk, f"{{{NS}}}{sub_tag}")
 
         if a.input_artifact_ids:
             isets = ET.SubElement(a_el, f"{{{NS}}}InputSets")
@@ -332,13 +326,27 @@ class BizagiGenerator:
             ET.SubElement(a_el, f"{{{NS}}}OutputSets")
 
         ngis = ET.SubElement(a_el, f"{{{NS}}}NodeGraphicsInfos")
-        ngi  = ET.SubElement(ngis, f"{{{NS}}}NodeGraphicsInfo", {
+        largura = int(a.width or def_w)
+        altura = int(a.height or def_h)
+        atributos = {
             "ToolId":      "BizAgi_Process_Modeler",
-            "Height":      str(int(a.height or def_h)),
-            "Width":       str(int(a.width  or def_w)),
+            "Height":      str(altura),
+            "Width":       str(largura),
             "BorderColor": str(border),
             "FillColor":   str(fill),
-        })
+        }
+        if a.subflow_id:
+            atributos.update({
+                "BorderVisible": "false",
+                "Expanded": "false",
+                "ExpandedWidth": str(3 * largura),
+                "ExpandedHeight": str(3 * altura),
+                "TextX": str(int(a.x)),
+                "TextY": str(int(a.y) + altura),
+                "TextWidth": str(largura),
+                "TextHeight": "30",
+            })
+        ngi = ET.SubElement(ngis, f"{{{NS}}}NodeGraphicsInfo", atributos)
         ET.SubElement(ngi, f"{{{NS}}}Coordinates", {
             "XCoordinate": str(int(a.x)),
             "YCoordinate": str(int(a.y)),
@@ -519,6 +527,9 @@ class BizagiGenerator:
                     "To":   t.to_id,
                     "Name": t.label,
                 })
+                if t.condition is not None:
+                    condition = ET.SubElement(tr, f"{{{NS}}}Condition", {"Type": "CONDITION"})
+                    ET.SubElement(condition, f"{{{NS}}}Expression").text = t.condition
                 cgis = ET.SubElement(tr, f"{{{NS}}}ConnectorGraphicsInfos")
                 cgi = ET.SubElement(cgis, f"{{{NS}}}ConnectorGraphicsInfo", {
                     "ToolId": "BizAgi_Process_Modeler",
@@ -568,26 +579,9 @@ class BizagiProject:
             raise ValueError("BizagiProject vazio: nenhum processo para salvar.")
 
         ref_gen     = self.generators[0]
-        saved_count = 0
-
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zbpm:
             for gen in self.generators:
-                try:
-                    diag_bytes = gen.make_diag_bytes()
-                    zbpm.writestr(f"{gen.diagram_id}.diag", diag_bytes)
-                    acts  = sum(len(l.activities) for p in gen.pools for l in p.lanes)
-                    trans = sum(len(p.transitions) for p in gen.pools)
-                    print(f"  [DIAG] ✓ '{gen.name}': {acts} atividades, {trans} transições → {gen.diagram_id}.diag")
-                    saved_count += 1
-                except ValueError as exc:
-                    print(f"  [IGNORADO] ✗ '{gen.name}': {exc}")
-
-            if saved_count == 0:
-                raise ValueError(
-                    "Nenhum processo foi convertido com sucesso. "
-                    "Verifique os erros [IGNORADO] acima."
-                )
-
+                zbpm.writestr(f"{gen.diagram_id}.diag", gen.make_diag_bytes())
             zbpm.writestr("ModelInfo.xml", ref_gen._xml_model_info())
             zbpm.writestr(
                 "Participants.xml",
@@ -599,9 +593,3 @@ class BizagiProject:
                 b'<?xml version="1.0" encoding="utf-8"?>'
                 b'<ProjectPreferences><VersionFile version="3" /></ProjectPreferences>',
             )
-
-        total_acts  = sum(len(l.activities) for g in self.generators for p in g.pools for l in p.lanes)
-        total_trans = sum(len(p.transitions) for g in self.generators for p in g.pools)
-        print(f"\n  ✅ Sucesso: {path}")
-        print(f"     {saved_count}/{len(self.generators)} processo(s) gerados | "
-              f"{total_acts} atividades | {total_trans} transições")

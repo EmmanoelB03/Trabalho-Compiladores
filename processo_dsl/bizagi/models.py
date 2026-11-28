@@ -53,6 +53,7 @@ class Activity:
     is_throw: bool = False
     input_artifact_ids: List[str] = field(default_factory=list)
     output_artifact_ids: List[str] = field(default_factory=list)
+    subflow_id: str = ""
 
 
 @dataclass
@@ -80,6 +81,7 @@ class Transition:
     to_id: str = ""
     label: str = ""
     points: List[Point] = field(default_factory=list)
+    condition: str | None = None
 
 
 @dataclass

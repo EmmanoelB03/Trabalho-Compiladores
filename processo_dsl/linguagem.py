@@ -1,6 +1,6 @@
 """Análise léxica, sintática e semântica da linguagem intermediária."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import re
 
@@ -11,11 +11,19 @@ TIPOS_BPMN = {
     "tarefa": "userTask",
     "atividade": "task",
     "exclusivo": "exclusiveGateway",
+    "manual": "manualTask",
+    "envio": "sendTask",
+    "recepcao": "receiveTask",
+    "enlace_envio": "intermediateThrowEvent",
+    "enlace_recepcao": "intermediateCatchEvent",
+    "chamada": "callActivity",
 }
+ENLACES = {"enlace_envio", "enlace_recepcao"}
 
 IDENTIFICADOR = r"[A-Za-z_][A-Za-z_0-9]*"
 PALAVRAS_RESERVADAS = {
-    "processo", "parametro", "inteiro", "layout", "espacamento", *TIPOS_BPMN,
+    "diagrama", "processo", "raia", "em", "chama", "condicao",
+    "parametro", "inteiro", "layout", "espacamento", *TIPOS_BPMN,
 }
 
 TOKEN = re.compile(
@@ -67,6 +75,8 @@ class Elemento:
     tipo: str
     id: Token
     nome: str
+    raia: Token | None = None
+    chamada: Token | None = None
 
 
 @dataclass
@@ -74,6 +84,7 @@ class Fluxo:
     origem: Token
     destino: Token
     rotulo: str
+    condicao: str | None = None
 
 
 @dataclass
@@ -84,6 +95,14 @@ class Programa:
     fluxos: list[Fluxo]
     parametros: list[tuple[Token, int]]
     espacamento: Token | None
+    raias: list[tuple[Token, str]] = field(default_factory=list)
+
+
+@dataclass
+class Diagrama:
+    id: Token
+    nome: str
+    processos: list[Programa]
 
 
 class Parser:
@@ -132,7 +151,25 @@ class Parser:
             raise token.erro("texto contém caractere incompatível com XML")
         return texto
 
-    def programa(self) -> Programa:
+    def arquivo(self) -> list[Diagrama]:
+        diagramas = []
+        while self.atual.tipo != "eof":
+            if self.aceitar("diagrama"):
+                id_diagrama = self.identificador()
+                nome = self.texto()
+                self.exigir("{")
+                processos = [self.processo()]
+                while not self.aceitar("}"):
+                    processos.append(self.processo())
+                diagramas.append(Diagrama(id_diagrama, nome, processos))
+            else:
+                processo = self.processo()
+                diagramas.append(Diagrama(processo.id, processo.nome, [processo]))
+        if not diagramas:
+            raise self.atual.erro("esperado um processo ou diagrama")
+        return diagramas
+
+    def processo(self) -> Programa:
         self.exigir("processo")
         id_processo = self.identificador()
         nome = self.texto()
@@ -142,7 +179,15 @@ class Parser:
             token = self.atual
             if token.valor in TIPOS_BPMN:
                 tipo = self.avancar().valor
-                programa.elementos.append(Elemento(tipo, self.identificador(), self.texto()))
+                elemento = Elemento(tipo, self.identificador(), self.texto())
+                if tipo == "chamada":
+                    self.exigir("chama")
+                    elemento.chamada = self.identificador()
+                if self.aceitar("em"):
+                    elemento.raia = self.identificador()
+                programa.elementos.append(elemento)
+            elif self.aceitar("raia"):
+                programa.raias.append((self.identificador(), self.texto()))
             elif self.aceitar("parametro"):
                 nome_parametro = self.identificador()
                 self.exigir(":")
@@ -162,9 +207,7 @@ class Parser:
             elif token.tipo == "id":
                 programa.fluxos.extend(self.fluxos())
             else:
-                raise token.erro("esperado elemento, fluxo, parâmetro, layout ou '}'")
-        if self.atual.tipo != "eof":
-            raise self.atual.erro("esperado fim do arquivo")
+                raise token.erro("esperado elemento, raia, fluxo, parâmetro, layout ou '}'")
         return programa
 
     def fluxos(self) -> list[Fluxo]:
@@ -174,10 +217,16 @@ class Parser:
         while True:
             destino = self.identificador()
             rotulo = ""
+            condicao = None
             if self.aceitar("["):
-                rotulo = self.texto()
+                if self.atual.tipo == "texto":
+                    rotulo = self.texto()
+                elif self.atual.valor != "condicao":
+                    raise self.atual.erro("esperado rótulo ou condição")
+                if self.aceitar("condicao"):
+                    condicao = self.texto()
                 self.exigir("]")
-            fluxos.append(Fluxo(origem, destino, rotulo))
+            fluxos.append(Fluxo(origem, destino, rotulo, condicao))
             if not self.aceitar("->"):
                 return fluxos
             origem = destino
@@ -190,13 +239,49 @@ def ler_inteiro(token: Token) -> int:
         raise token.erro("inteiro grande demais") from exc
 
 
-def validar(programa: Programa, argumentos: dict[str, int]) -> int:
+def validar(diagramas: list[Diagrama], argumentos: dict[str, int]) -> dict[str, int]:
+    nomes_diagramas = set()
+    processos = {}
+    for diagrama in diagramas:
+        if diagrama.id.valor in nomes_diagramas:
+            raise diagrama.id.erro(f"diagrama {diagrama.id.valor!r} já declarado")
+        nomes_diagramas.add(diagrama.id.valor)
+        for processo in diagrama.processos:
+            if processo.id.valor in processos:
+                raise processo.id.erro(f"processo {processo.id.valor!r} já declarado")
+            processos[processo.id.valor] = processo
+    declarados = {nome.valor for p in processos.values() for nome, _ in p.parametros}
+    for nome in argumentos.keys() - declarados:
+        raise ErroDSL(f"parâmetro {nome!r} não declarado")
+    return {
+        nome: validar_processo(processo, argumentos, processos)
+        for nome, processo in processos.items()
+    }
+
+
+def validar_processo(
+    programa: Programa, argumentos: dict[str, int], processos: dict[str, Programa]
+) -> int:
+    raias = set()
+    for raia, _ in programa.raias:
+        if raia.valor in raias:
+            raise raia.erro(f"raia {raia.valor!r} já declarada")
+        raias.add(raia.valor)
+
     elementos = {}
     for elemento in programa.elementos:
         id_elemento = elemento.id.valor
         if id_elemento in elementos:
             raise elemento.id.erro(f"elemento {id_elemento!r} já declarado")
         elementos[id_elemento] = elemento.tipo
+        if elemento.raia and elemento.raia.valor not in raias:
+            raise elemento.raia.erro(f"raia {elemento.raia.valor!r} não declarada")
+        if elemento.chamada and elemento.chamada.valor not in processos:
+            raise elemento.chamada.erro(
+                f"processo chamado {elemento.chamada.valor!r} não declarado"
+            )
+        if elemento.tipo in ENLACES and not elemento.nome.strip():
+            raise elemento.id.erro("um evento de ligação precisa de nome")
     if not elementos:
         raise programa.id.erro("o processo precisa de pelo menos um elemento")
 
@@ -213,11 +298,7 @@ def validar(programa: Programa, argumentos: dict[str, int]) -> int:
     for nome, valor in programa.parametros:
         if nome.valor in parametros:
             raise nome.erro(f"parâmetro {nome.valor!r} já declarado")
-        parametros[nome.valor] = valor
-    for nome, valor in argumentos.items():
-        if nome not in parametros:
-            raise ErroDSL(f"parâmetro {nome!r} não declarado")
-        parametros[nome] = valor
+        parametros[nome.valor] = argumentos.get(nome.valor, valor)
 
     token = programa.espacamento
     if token is None:

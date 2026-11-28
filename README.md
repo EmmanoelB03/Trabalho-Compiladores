@@ -43,12 +43,17 @@ decidir -> devolver ["Não"] -> encerrado
 ~~~
 
 ~~~ebnf
-programa   = "processo" id texto "{" { item } "}" ;
-item       = elemento | fluxo | parametro | layout ;
-elemento   = tipo id texto ;
-tipo       = "inicio" | "tarefa" | "atividade" | "exclusivo" | "fim" ;
+arquivo    = ( processo | diagrama ) { processo | diagrama } ;
+diagrama   = "diagrama" id texto "{" processo { processo } "}" ;
+processo   = "processo" id texto "{" { item } "}" ;
+item       = elemento | raia | fluxo | parametro | layout ;
+elemento   = ( tipo id texto | "chamada" id texto "chama" id ) [ "em" id ] ;
+tipo       = "inicio" | "tarefa" | "atividade" | "exclusivo" | "fim"
+           | "manual" | "envio" | "recepcao" | "enlace_envio" | "enlace_recepcao" ;
+raia       = "raia" id texto ;
 fluxo      = id trecho { trecho } ;
-trecho     = "->" id [ "[" texto "]" ] ;
+trecho     = "->" id [ "[" ( texto [ condicao ] | condicao ) "]" ] ;
+condicao   = "condicao" texto ;
 parametro  = "parametro" id ":" "inteiro" "=" numero ;
 layout     = "layout" "espacamento" "=" ( numero | id ) ;
 ~~~
@@ -63,6 +68,14 @@ conexões de entrada em eventos de início ou de saída em eventos de fim,
 e espaçamento positivo. Erros na fonte da DSL indicam a linha e a coluna.
 Por exemplo, `decidir -> arquivar` passa pelo parser, mas a análise
 semântica rejeita o programa se `arquivar` não tiver sido declarado.
+
+Um `processo` no nível superior gera um diagrama próprio. O bloco
+`diagrama` agrupa processos que aparecem como pools no mesmo diagrama.
+Os identificadores dos processos são únicos no arquivo. Uma `chamada` aponta
+para um desses identificadores, inclusive quando o alvo está em outro
+diagrama. A cláusula `em` associa o elemento a uma raia do próprio processo.
+A anotação `["Sim" condicao ""]` mantém o rótulo e a condição vazia
+presente no BPMN. O compilador grava condições textuais na saída.
 
 O espaçamento horizontal padrão é 180. O programa pode definir um valor
 literal ou ler um parâmetro inteiro. Use `--param` para sobrescrever o valor
@@ -82,16 +95,25 @@ elementos nos dois arquivos `.bpm`. As conexões permanecem as mesmas.
 
 ## Subconjunto BPMN
 
-O importador aceita um processo com eventos simples de início e fim, tarefas
-genéricas, tarefas de usuário, gateways exclusivos e fluxos de sequência com
-rótulos. Ele informa quando encontra estruturas fora do subconjunto, como
-raias, subprocessos, colaborações, condições de fluxo e fluxos padrão.
-O layout é calculado pelo gerador. As coordenadas do BPMN DI são ignoradas.
+O importador aceita colaborações com participantes associados a processos,
+raias simples, tarefas genéricas, de usuário, manuais, de envio e de recepção,
+gateways exclusivos, eventos simples de início e fim, eventos de ligação e
+fluxos de sequência com rótulos e condições textuais. Para atividades de
+chamada, procura o processo no próprio BPMN ou em um arquivo `.bpmn` na
+mesma pasta, pelo identificador ou pelo nome da chamada. Os processos
+importados ficam no `.proc`, que pode ser compilado sozinho.
+
+O layout é recalculado. Quando um BPMN não indica a raia de uma atividade
+com `flowNodeRef`, o importador usa as posições verticais do BPMN DI para
+inferir a raia. Fluxos de mensagem, raias aninhadas com conteúdo,
+subprocessos embutidos e fluxos padrão ainda estão fora do subconjunto.
 
 ## Validação da saída
 
 O exemplo foi verificado pelos XMLs internos do pacote `.bpm`. A saída
 contém seis atividades e seis transições, com os rótulos **Sim** e **Não**
 nas saídas do gateway. Também foi verificado que o parâmetro de espaçamento
-altera as coordenadas geradas. A abertura no Bizagi Modeler ainda precisa
+altera as coordenadas geradas. O BPMN **Substituição de componentes e reparo**
+também foi testado com **Acionar garantia**. O pacote contém dois diagramas,
+36 atividades e 32 transições. A abertura no Bizagi Modeler ainda precisa
 ser verificada.

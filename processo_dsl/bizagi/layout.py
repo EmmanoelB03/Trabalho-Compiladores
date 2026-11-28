@@ -21,11 +21,12 @@ class AutoLayout:
     CANVAS_Y   = 50
     POOL_GAP   = 80
 
-    def apply(self, pools: List[Pool]) -> None:
+    def apply(self, pools: List[Pool], horizontal_steps: dict[str, int] | None = None) -> None:
+        horizontal_steps = horizontal_steps or {}
         pool_y = self.CANVAS_Y
         for pool in pools:
             if self._needs_layout(pool):
-                self._layout_pool(pool, pool_y)
+                self._layout_pool(pool, pool_y, horizontal_steps.get(pool.id, self.H_STEP))
                 self._gen_waypoints(pool)
             pool_y += pool.height + self.POOL_GAP
 
@@ -37,7 +38,7 @@ class AutoLayout:
                     return False
         return True
 
-    def _layout_pool(self, pool: Pool, pool_y: float) -> None:
+    def _layout_pool(self, pool: Pool, pool_y: float, horizontal_step: int) -> None:
         pool.x = self.CANVAS_X
         pool.y = pool_y
 
@@ -56,7 +57,7 @@ class AutoLayout:
         lane_y_offset = 0
         max_pool_w    = 0
         for lane in pool.lanes:
-            lw, lh = self._layout_lane(lane, pool, columns, lane_y_offset)
+            lw, lh = self._layout_lane(lane, pool, columns, lane_y_offset, horizontal_step)
             lane_y_offset += lh
             max_pool_w = max(max_pool_w, lw)
 
@@ -69,6 +70,7 @@ class AutoLayout:
         pool: Pool,
         columns: Dict[str, int],
         y_offset: float,
+        horizontal_step: int,
     ) -> Tuple[int, int]:
         lane.x = pool.x + self.POOL_HDR + self.LANE_HDR
         lane.y = pool.y + y_offset
@@ -90,7 +92,7 @@ class AutoLayout:
 
         lane_w = max(600,
             self.POOL_HDR + self.LANE_HDR + self.MARGIN_X
-            + (max_col + 1) * self.H_STEP + self.MARGIN_X)
+            + (max_col + 1) * horizontal_step + self.MARGIN_X)
         lane_h = max(self.LANE_MIN_H,
             self.MARGIN_Y + max_rows * self.V_STEP + self.MARGIN_Y)
         lane.width  = lane_w
@@ -104,7 +106,7 @@ class AutoLayout:
                 if act.width  == 0: act.width  = ew
                 if act.height == 0: act.height = eh
 
-                cx = pool.x + self.POOL_HDR + self.LANE_HDR + self.MARGIN_X + col * self.H_STEP
+                cx = pool.x + self.POOL_HDR + self.LANE_HDR + self.MARGIN_X + col * horizontal_step
                 total_h = n * self.V_STEP
                 inner_h = lane_h - 2 * self.MARGIN_Y
                 start_y = lane.y + self.MARGIN_Y + max(0, (inner_h - total_h) // 2)
@@ -125,13 +127,13 @@ class AutoLayout:
         remaining = dict(in_deg)
         queue     = deque()
 
-        for aid in sorted(all_acts):
+        for aid in all_acts:
             if remaining[aid] == 0:
                 queue.append(aid)
                 columns[aid] = 0
 
         if not queue and all_acts:
-            first = next(iter(sorted(all_acts)))
+            first = next(iter(all_acts))
             queue.append(first)
             columns[first] = 0
 
@@ -140,13 +142,11 @@ class AutoLayout:
             col = columns[aid]
             for tgt in outgoing.get(aid, []):
                 new_col = col + 1
-                if tgt not in columns:
-                    columns[tgt] = new_col
+                if remaining[tgt] > 0:
+                    columns[tgt] = max(columns.get(tgt, 0), new_col)
                     remaining[tgt] -= 1
-                    if remaining[tgt] <= 0:
+                    if remaining[tgt] == 0:
                         queue.append(tgt)
-                elif new_col > columns[tgt]:
-                    columns[tgt] = new_col
 
         next_col = max(columns.values(), default=0) + 1
         for aid in all_acts:
