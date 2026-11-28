@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:exemplo">
+  <process id="solicitacao" name="Analisar solicitação" isExecutable="false">
+    <startEvent id="recebido" name="Solicitação recebida"/>
+    <userTask id="analisar" name="Analisar documentos"/>
+    <exclusiveGateway id="decidir" name="Documentos válidos?"/>
+    <userTask id="aprovar" name="Aprovar solicitação"/>
+    <userTask id="devolver" name="Pedir correção"/>
+    <endEvent id="encerrado" name="Análise encerrada"/>
+    <sequenceFlow id="f1" sourceRef="recebido" targetRef="analisar"/>
+    <sequenceFlow id="f2" sourceRef="analisar" targetRef="decidir"/>
+    <sequenceFlow id="f3" sourceRef="decidir" targetRef="aprovar" name="Sim"/>
+    <sequenceFlow id="f4" sourceRef="aprovar" targetRef="encerrado"/>
+    <sequenceFlow id="f5" sourceRef="decidir" targetRef="devolver" name="Não"/>
+    <sequenceFlow id="f6" sourceRef="devolver" targetRef="encerrado"/>
+  </process>
+</definitions>
