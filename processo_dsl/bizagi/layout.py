@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from typing import Dict, List, Tuple
 
-from .models import Pool, Lane, Activity, Point, Transition
+from .models import Pool, Lane, Activity, DataObject, Point
 
 
 class AutoLayout:
@@ -53,16 +53,54 @@ class AutoLayout:
                 in_deg[t.to_id] += 1
 
         columns = self._topo_columns(all_acts, outgoing, in_deg)
+        dados_por_raia = self._dados_por_raia(pool)
 
         lane_y_offset = 0
         max_pool_w    = 0
         for lane in pool.lanes:
-            lw, lh = self._layout_lane(lane, pool, columns, lane_y_offset, horizontal_step)
-            lane_y_offset += lh
-            max_pool_w = max(max_pool_w, lw)
+            self._layout_lane(lane, pool, columns, lane_y_offset, horizontal_step)
+            dados = dados_por_raia.get(lane.id, [])
+            if dados:
+                self._layout_dados(lane, pool, dados)
+            lane_y_offset += lane.height
+            max_pool_w = max(max_pool_w, lane.width)
 
         pool.width  = max(600, max_pool_w)
         pool.height = max(200, lane_y_offset)
+
+    @staticmethod
+    def _dados_por_raia(pool: Pool) -> dict[str, list[tuple[DataObject, Activity | None]]]:
+        if not pool.data_objects or not pool.lanes:
+            return {}
+        atividades = {
+            a.id: (lane.id, a) for lane in pool.lanes for a in lane.activities
+        }
+        ancoras = {}
+        for assoc in pool.associations:
+            if assoc.source_id in atividades:
+                ancoras.setdefault(assoc.target_id, atividades[assoc.source_id])
+            if assoc.target_id in atividades:
+                ancoras.setdefault(assoc.source_id, atividades[assoc.target_id])
+        dados = defaultdict(list)
+        for dado in pool.data_objects:
+            raia_id, ancora = ancoras.get(dado.id, (pool.lanes[0].id, None))
+            dados[raia_id].append((dado, ancora))
+        return dados
+
+    def _layout_dados(
+        self, lane: Lane, pool: Pool, dados: list[tuple[DataObject, Activity | None]]
+    ) -> None:
+        margem_x = int(lane.x + self.MARGIN_X)
+        x_livre = margem_x
+        y = lane.y + lane.height
+        for dado, ancora in sorted(dados, key=lambda item: item[1].x if item[1] else margem_x):
+            x = ancora.x + (ancora.width - dado.width) // 2 if ancora else margem_x
+            dado.x = max(x_livre, x)
+            dado.y = y
+            x_livre = dado.x + max(dado.width, 100) + 20
+        # O texto do objeto fica abaixo do ícone.
+        lane.height += max(dado.height for dado, _ in dados) + 100
+        lane.width = max(lane.width, int(x_livre - pool.x + self.MARGIN_X))
 
     def _layout_lane(
         self,
@@ -71,7 +109,7 @@ class AutoLayout:
         columns: Dict[str, int],
         y_offset: float,
         horizontal_step: int,
-    ) -> Tuple[int, int]:
+    ) -> None:
         lane.x = pool.x + self.POOL_HDR + self.LANE_HDR
         lane.y = pool.y + y_offset
 
@@ -114,8 +152,6 @@ class AutoLayout:
 
                 act.x = cx
                 act.y = cy
-
-        return lane_w, lane_h
 
     @staticmethod
     def _topo_columns(
@@ -176,6 +212,29 @@ class AutoLayout:
             else:
                 mid_x = (sx + tx) / 2
                 t.points = [Point(sx, sy), Point(mid_x, sy), Point(mid_x, ty), Point(tx, ty)]
+
+        elementos = act_map | {dado.id: dado for dado in pool.data_objects}
+        for assoc in pool.associations:
+            if assoc.points:
+                continue
+            origem = elementos.get(assoc.source_id)
+            destino = elementos.get(assoc.target_id)
+            if origem is None or destino is None:
+                continue
+            if origem.y == destino.y:
+                esquerda, direita = (origem, destino) if origem.x <= destino.x else (destino, origem)
+                pontos = [
+                    Point(esquerda.x + esquerda.width, esquerda.y + esquerda.height / 2),
+                    Point(direita.x, direita.y + direita.height / 2),
+                ]
+                assoc.points = pontos if esquerda is origem else pontos[::-1]
+            else:
+                sx = origem.x + origem.width / 2
+                tx = destino.x + destino.width / 2
+                sy = origem.y + origem.height if origem.y < destino.y else origem.y
+                ty = destino.y if origem.y < destino.y else destino.y + destino.height
+                meio = (sy + ty) / 2
+                assoc.points = [Point(sx, sy), Point(sx, meio), Point(tx, meio), Point(tx, ty)]
 
     @staticmethod
     def _elem_size(activity_type: str) -> Tuple[int, int]:

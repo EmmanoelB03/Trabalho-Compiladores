@@ -13,7 +13,12 @@ from .linguagem import (
 )
 
 NS = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
-TIPOS_DSL = {NS + valor: nome for nome, valor in TIPOS_BPMN.items()}
+TIPOS_DSL = {
+    NS + valor: nome for nome, valor in TIPOS_BPMN.items() if nome != "mensagem_recepcao"
+}
+OBJETO = NS + "dataObject"
+REFERENCIA = NS + "dataObjectReference"
+ASSOCIACAO = NS + "association"
 DI = "{http://www.omg.org/spec/BPMN/20100524/DI}"
 DC = "{http://www.omg.org/spec/DD/20100524/DC}"
 BIZAGI = "{http://www.bizagi.com/bpmn20}"
@@ -110,7 +115,10 @@ class Importador:
         id_original = atributo(processo, "id")
         id_processo = self.ids_processos[caminho][id_original]
         nome = participantes.get(id_original) or processo.get("name", id_original)
-        exigir_conteudo(processo, {*TIPOS_DSL, NS + "sequenceFlow", NS + "laneSet"})
+        exigir_conteudo(
+            processo,
+            {*TIPOS_DSL, NS + "sequenceFlow", NS + "laneSet", OBJETO, REFERENCIA, ASSOCIACAO},
+        )
         raias, membros = ler_raias(processo)
         usados = set()
         ids_raias = {chave: identificador_livre(chave, usados) for chave in raias}
@@ -130,7 +138,11 @@ class Importador:
                 raise ErroDSL(f"fluxo padrão não suportado em {original!r}")
             ids[original] = identificador_livre(original, usados)
             nome_elemento = elemento.get("name", "")
-            if tipo in ("enlace_envio", "enlace_recepcao"):
+            mensagem = elemento.find(NS + "messageEventDefinition")
+            if tipo == "enlace_recepcao" and mensagem is not None:
+                ler_evento_mensagem(elemento, mensagem)
+                tipo = "mensagem_recepcao"
+            elif tipo in ("enlace_envio", "enlace_recepcao"):
                 nome_elemento = ler_enlace(elemento, nome_elemento)
             else:
                 exigir_conteudo(elemento)
@@ -145,6 +157,8 @@ class Importador:
         for membro in membros.keys() - ids.keys():
             raise ErroDSL(f"raia faz referência a elemento BPMN desconhecido: {membro!r}")
         conexoes = [ler_fluxo(fluxo, ids) for fluxo in processo.findall(NS + "sequenceFlow")]
+        declaracoes.extend(ler_dados(processo, ids, usados))
+        associacoes = [ler_associacao(assoc, ids) for assoc in processo.findall(ASSOCIACAO)]
         return [
             f"processo {id_processo} {texto(nome)} {{",
             f"    parametro distancia: inteiro = {ESPACAMENTO_PADRAO}",
@@ -153,6 +167,7 @@ class Importador:
             *declaracoes,
             "",
             *(f"    {cadeia}" for cadeia in encadear(conexoes)),
+            *associacoes,
             "}",
         ]
 
@@ -245,6 +260,51 @@ def ler_enlace(elemento: ET.Element, nome: str) -> str:
     if nome and ligacao and nome != ligacao:
         raise ErroDSL(f"evento e ligação com nomes diferentes em {elemento.get('id')!r}")
     return ligacao or nome
+
+
+def ler_evento_mensagem(evento: ET.Element, mensagem: ET.Element) -> None:
+    exigir_conteudo(evento, {NS + "messageEventDefinition"})
+    exigir_conteudo(mensagem)
+    if len(evento.findall(NS + "messageEventDefinition")) != 1 or mensagem.get("messageRef"):
+        raise ErroDSL(f"evento com definição de mensagem fora do subconjunto: {evento.get('id')!r}")
+
+
+def ler_dados(processo: ET.Element, ids: dict[str, str], usados: set[str]) -> list[str]:
+    objetos = {}
+    declaracoes = []
+    for tipo in (OBJETO, REFERENCIA):
+        for dado in processo.findall(tipo):
+            exigir_conteudo(dado)
+            original = atributo(dado, "id")
+            if original in ids:
+                raise ErroDSL(f"ID BPMN duplicado: {original!r}")
+            if dado.get("isCollection") in ("true", "1"):
+                raise ErroDSL(f"coleção de objetos de dados fora do subconjunto: {original!r}")
+            chave = identificador_livre(original, usados)
+            ids[original] = chave
+            nome = texto(dado.get("name", ""))
+            if tipo == OBJETO:
+                objetos[original] = chave
+                declaracoes.append(f"    dado {chave} {nome}")
+            else:
+                objeto = atributo(dado, "dataObjectRef")
+                if objeto not in objetos:
+                    raise ErroDSL(f"referência aponta para objeto de dados desconhecido: {objeto!r}")
+                declaracoes.append(f"    referencia {chave} {nome} de {objetos[objeto]}")
+    return declaracoes
+
+
+def ler_associacao(associacao: ET.Element, ids: dict[str, str]) -> str:
+    exigir_conteudo(associacao)
+    if associacao.get("associationDirection", "None") != "None":
+        raise ErroDSL(
+            f"associação com direção explícita fora do subconjunto: {associacao.get('id')!r}"
+        )
+    origem, destino = (atributo(associacao, nome) for nome in ("sourceRef", "targetRef"))
+    for ponta in (origem, destino):
+        if ponta not in ids:
+            raise ErroDSL(f"associação BPMN aponta para elemento desconhecido: {ponta!r}")
+    return f"    associar {ids[origem]} -> {ids[destino]}"
 
 
 def ler_fluxo(fluxo: ET.Element, ids: dict[str, str]) -> Conexao:

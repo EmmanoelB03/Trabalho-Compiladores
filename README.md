@@ -46,11 +46,15 @@ decidir -> devolver ["Não"] -> encerrado
 arquivo    = ( processo | diagrama ) { processo | diagrama } ;
 diagrama   = "diagrama" id texto "{" processo { processo } "}" ;
 processo   = "processo" id texto "{" { item } "}" ;
-item       = elemento | raia | fluxo | parametro | layout ;
+item       = elemento | raia | dado | referencia | associacao | fluxo | parametro | layout ;
 elemento   = ( tipo id texto | "chamada" id texto "chama" id ) [ "em" id ] ;
 tipo       = "inicio" | "tarefa" | "atividade" | "exclusivo" | "fim"
-           | "manual" | "envio" | "recepcao" | "enlace_envio" | "enlace_recepcao" ;
+           | "manual" | "envio" | "recepcao" | "enlace_envio" | "enlace_recepcao"
+           | "mensagem_recepcao" ;
 raia       = "raia" id texto ;
+dado       = "dado" id texto ;
+referencia = "referencia" id texto "de" id ;
+associacao = "associar" id "->" id ;
 fluxo      = id trecho { trecho } ;
 trecho     = "->" id [ "[" ( texto [ condicao ] | condicao ) "]" ] ;
 condicao   = "condicao" texto ;
@@ -77,6 +81,22 @@ diagrama. A cláusula `em` associa o elemento a uma raia do próprio processo.
 A anotação `["Sim" condicao ""]` mantém o rótulo e a condição vazia
 presente no BPMN. O compilador grava condições textuais na saída.
 
+Use `dado` para declarar um objeto de dados e `referencia` para indicar
+uma ocorrência visual desse objeto. Uma associação pode apontar diretamente
+para o objeto ou para uma referência específica. Se o objeto tiver referências,
+seu identificador aponta para a primeira ocorrência na saída Bizagi.
+
+~~~text
+tarefa enviar "Enviar solicitação"
+dado solicitacao "Solicitação"
+referencia formulario "Formulário do SEI" de solicitacao
+associar enviar -> formulario
+mensagem_recepcao resposta "Aguardar resposta"
+~~~
+
+Uma associação de uma atividade para um dado registra uma saída. No sentido
+inverso, registra uma entrada.
+
 O espaçamento horizontal padrão é 180. O programa pode definir um valor
 literal ou ler um parâmetro inteiro. Use `--param` para sobrescrever o valor
 de um parâmetro declarado na DSL. Por exemplo, compile o mesmo `.proc`
@@ -97,8 +117,10 @@ elementos nos dois arquivos `.bpm`. As conexões permanecem as mesmas.
 
 O importador aceita colaborações com participantes associados a processos,
 raias simples, tarefas genéricas, de usuário, manuais, de envio e de recepção,
-gateways exclusivos, eventos simples de início e fim, eventos de ligação e
-fluxos de sequência com rótulos e condições textuais. Para atividades de
+gateways exclusivos, eventos simples de início e fim, eventos de ligação,
+recepção intermediária de mensagem sem `messageRef`, objetos de dados
+simples com referências e associações sem direção explícita, e fluxos de
+sequência com rótulos e condições textuais. Para atividades de
 chamada, procura o processo no próprio BPMN ou em um arquivo `.bpmn` na
 mesma pasta, pelo identificador ou pelo nome da chamada. Os processos
 importados ficam no `.proc`, que pode ser compilado sozinho.
@@ -115,5 +137,7 @@ contém seis atividades e seis transições, com os rótulos **Sim** e **Não**
 nas saídas do gateway. Também foi verificado que o parâmetro de espaçamento
 altera as coordenadas geradas. O BPMN **Substituição de componentes e reparo**
 também foi testado com **Acionar garantia**. O pacote contém dois diagramas,
-36 atividades e 32 transições. A abertura no Bizagi Modeler ainda precisa
-ser verificada.
+36 atividades e 32 transições. O BPMN **Inclusão de novo tipo de documento no
+SEI** gera um diagrama com 29 atividades, 25 transições, cinco objetos de
+dados, cinco associações e uma recepção de mensagem. A abertura no Bizagi
+Modeler ainda precisa ser verificada.

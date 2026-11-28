@@ -16,6 +16,7 @@ TIPOS_BPMN = {
     "recepcao": "receiveTask",
     "enlace_envio": "intermediateThrowEvent",
     "enlace_recepcao": "intermediateCatchEvent",
+    "mensagem_recepcao": "intermediateCatchEvent",
     "chamada": "callActivity",
 }
 ENLACES = {"enlace_envio", "enlace_recepcao"}
@@ -23,6 +24,7 @@ ENLACES = {"enlace_envio", "enlace_recepcao"}
 IDENTIFICADOR = r"[A-Za-z_][A-Za-z_0-9]*"
 PALAVRAS_RESERVADAS = {
     "diagrama", "processo", "raia", "em", "chama", "condicao",
+    "dado", "referencia", "de", "associar",
     "parametro", "inteiro", "layout", "espacamento", *TIPOS_BPMN,
 }
 
@@ -88,6 +90,19 @@ class Fluxo:
 
 
 @dataclass
+class Dado:
+    id: Token
+    nome: str
+    objeto: Token | None = None
+
+
+@dataclass
+class Associacao:
+    origem: Token
+    destino: Token
+
+
+@dataclass
 class Programa:
     id: Token
     nome: str
@@ -96,6 +111,8 @@ class Programa:
     parametros: list[tuple[Token, int]]
     espacamento: Token | None
     raias: list[tuple[Token, str]] = field(default_factory=list)
+    dados: list[Dado] = field(default_factory=list)
+    associacoes: list[Associacao] = field(default_factory=list)
 
 
 @dataclass
@@ -188,6 +205,17 @@ class Parser:
                 programa.elementos.append(elemento)
             elif self.aceitar("raia"):
                 programa.raias.append((self.identificador(), self.texto()))
+            elif self.aceitar("dado"):
+                programa.dados.append(Dado(self.identificador(), self.texto()))
+            elif self.aceitar("referencia"):
+                dado = Dado(self.identificador(), self.texto())
+                self.exigir("de")
+                dado.objeto = self.identificador()
+                programa.dados.append(dado)
+            elif self.aceitar("associar"):
+                origem = self.identificador()
+                self.exigir("->")
+                programa.associacoes.append(Associacao(origem, self.identificador()))
             elif self.aceitar("parametro"):
                 nome_parametro = self.identificador()
                 self.exigir(":")
@@ -207,7 +235,7 @@ class Parser:
             elif token.tipo == "id":
                 programa.fluxos.extend(self.fluxos())
             else:
-                raise token.erro("esperado elemento, raia, fluxo, parâmetro, layout ou '}'")
+                raise token.erro("esperada uma declaração, conexão ou '}'")
         return programa
 
     def fluxos(self) -> list[Fluxo]:
@@ -282,7 +310,8 @@ def validar_processo(
             )
         if elemento.tipo in ENLACES and not elemento.nome.strip():
             raise elemento.id.erro("um evento de ligação precisa de nome")
-    if not elementos:
+    validar_dados(programa, elementos)
+    if not elementos and not programa.dados:
         raise programa.id.erro("o processo precisa de pelo menos um elemento")
 
     for fluxo in programa.fluxos:
@@ -312,3 +341,22 @@ def validar_processo(
     if valor <= 0:
         raise token.erro("o espaçamento precisa ser um inteiro positivo")
     return valor
+
+
+def validar_dados(programa: Programa, elementos: dict[str, str]) -> None:
+    ids = set(elementos)
+    objetos = set()
+    for dado in programa.dados:
+        chave = dado.id.valor
+        if chave in ids:
+            raise dado.id.erro(f"elemento {chave!r} já declarado")
+        ids.add(chave)
+        if dado.objeto is None:
+            objetos.add(chave)
+    for dado in programa.dados:
+        if dado.objeto is not None and dado.objeto.valor not in objetos:
+            raise dado.objeto.erro(f"objeto de dados {dado.objeto.valor!r} não declarado")
+    for associacao in programa.associacoes:
+        for ponta in (associacao.origem, associacao.destino):
+            if ponta.valor not in ids:
+                raise ponta.erro(f"elemento da associação {ponta.valor!r} não declarado")

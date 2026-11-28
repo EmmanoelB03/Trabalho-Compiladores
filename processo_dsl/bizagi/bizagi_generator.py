@@ -186,9 +186,10 @@ class BizagiGenerator:
                     lane.y += delta
                     for act in lane.activities:
                         act.y += delta
-                for t in pool.transitions:
-                    if t.points:
-                        t.points = [Point(pt.x, pt.y + delta) for pt in t.points]
+                for dado in pool.data_objects:
+                    dado.y += delta
+                for conexao in (*pool.transitions, *pool.associations):
+                    conexao.points = [Point(pt.x, pt.y + delta) for pt in conexao.points]
                 cursor_y = pool.y + pool.height + POOL_GAP
 
     # ------------------------------------------------------------------
