@@ -72,3 +72,58 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("Erro: linha ", r.stderr)
             self.assertEqual(bpm.read_bytes(), anterior)
+
+    def test_extensao_externa_gera_aviso_nos_dois_modos_de_importacao(self):
+        with TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            bpmn = pasta / "externo.bpmn"
+            bpmn.write_text(
+                '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" '
+                'xmlns:ext="urn:editor" xmlns:biz="http://www.bizagi.com/bpmn20">'
+                '<process id="p"><startEvent id="i"><extensionElements>'
+                '<biz:BizagiExtensions/><ext:formulario/>'
+                '</extensionElements></startEvent></process></definitions>',
+                encoding="utf-8",
+            )
+            for comando, extensao in (("importar", ".proc"), ("converter", ".bpm")):
+                with self.subTest(comando=comando):
+                    saida = pasta / ("saida" + extensao)
+                    r = executar(comando, bpmn, saida)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertTrue(saida.exists())
+                    self.assertEqual(r.stdout, "")
+                    self.assertEqual(r.stderr.count("extensão ignorada"), 1)
+                    self.assertIn("externo.bpmn, elemento 'i'", r.stderr)
+                    self.assertIn("{urn:editor}formulario", r.stderr)
+                    self.assertNotIn("BizagiExtensions", r.stderr)
+
+    def test_mostra_varios_erros_sem_gravar_pacote(self):
+        with TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            fonte = pasta / "erros.proc"
+            bpm = pasta / "erros.bpm"
+            fonte.write_text(
+                'processo p "P" {\n'
+                '    @\n'
+                '    tarefa a "Texto aberto\n'
+                '    layout espacamento = ]\n'
+                '    inicio i "Início"\n'
+                '}\n'
+                'processo q "Q" {\n'
+                '    tarefa ]\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            r = executar("compilar", fonte, bpm)
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual(r.stdout, "")
+            self.assertEqual(
+                r.stderr.splitlines(),
+                [
+                    "Erro: linha 2, coluna 5: caractere inesperado '@'",
+                    "Erro: linha 3, coluna 14: texto não terminado",
+                    "Erro: linha 4, coluna 26: esperado identificador",
+                    "Erro: linha 8, coluna 12: esperado identificador",
+                ],
+            )
+            self.assertFalse(bpm.exists())

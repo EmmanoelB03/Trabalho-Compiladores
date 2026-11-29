@@ -15,7 +15,7 @@ from typing import List, Tuple
 from xml.etree import ElementTree as ET
 
 from .models import (
-    Pool, Activity, DataObject,
+    Pool, Activity, DataObject, MessageFlow, Point,
     ACTIVITY_MAP, WHITE, BLACK,
 )
 
@@ -62,6 +62,7 @@ class BizagiGenerator:
         self.name = name
         self.diagram_id = str(uuid.uuid4())
         self.pools: List[Pool] = []
+        self.message_flows: list[MessageFlow] = []
 
     def add_pool(self, name: str) -> Pool:
         p = Pool(id=str(uuid.uuid4()), process_id=str(uuid.uuid4()), name=name)
@@ -186,7 +187,7 @@ class BizagiGenerator:
         ).encode("utf-8")
 
     def _xml_ext_attr(self) -> bytes:
-        ids = [self.diagram_id]
+        ids = [self.diagram_id, *(fluxo.id for fluxo in self.message_flows)]
         for p in self.pools:
             ids += [p.id, p.process_id]
             for l in p.lanes:
@@ -221,6 +222,21 @@ class BizagiGenerator:
         td.set(f"{{{XSI}}}nil", "true")
         ET.SubElement(parent, f"{{{NS}}}TextBackgroundColor").text = "16777215"
 
+    def _write_connector(self, parent: ET.Element, points: list[Point]) -> None:
+        NS = self.NS
+        grafismos = ET.SubElement(parent, f"{{{NS}}}ConnectorGraphicsInfos")
+        grafismo = ET.SubElement(grafismos, f"{{{NS}}}ConnectorGraphicsInfo", {
+            "ToolId": "BizAgi_Process_Modeler",
+            "BorderColor": str(BLACK),
+        })
+        self._fmt_block(grafismo)
+        for ponto in points:
+            ET.SubElement(grafismo, f"{{{NS}}}Coordinates", {
+                "XCoordinate": str(int(ponto.x)),
+                "YCoordinate": str(int(ponto.y)),
+            })
+        ET.SubElement(parent, f"{{{NS}}}ExtendedAttributes")
+
     def _write_activity(self, parent: ET.Element, a: Activity):
         NS = self.NS
         a_el = ET.SubElement(parent, f"{{{NS}}}Activity", {"Id": a.id, "Name": a.name})
@@ -231,7 +247,10 @@ class BizagiGenerator:
         tag_type, sub_tag, border, fill, def_w, def_h = info
 
         if tag_type == "Route":
-            ET.SubElement(a_el, f"{{{NS}}}Route", {"MarkerVisible": "true"})
+            atributos = {"MarkerVisible": "true"}
+            if sub_tag != "Exclusive":
+                atributos["GatewayType"] = sub_tag
+            ET.SubElement(a_el, f"{{{NS}}}Route", atributos)
         elif tag_type == "Event":
             ev = ET.SubElement(a_el, f"{{{NS}}}Event")
 
@@ -428,10 +447,21 @@ class BizagiGenerator:
             td_p.set(f"{{{XSI}}}nil", "true")
             ET.SubElement(ngi_p, f"{{{NS}}}TextBackgroundColor").text = "16777215"
 
+        if self.message_flows:
+            fluxos = ET.Element(f"{{{NS}}}MessageFlows")
+            root.insert(list(root).index(wfps_el), fluxos)
+            for mensagem in self.message_flows:
+                fluxo = ET.SubElement(fluxos, f"{{{NS}}}MessageFlow", {
+                    "Id": mensagem.id,
+                    "Name": mensagem.name,
+                    "Source": mensagem.source_id,
+                    "Target": mensagem.target_id,
+                })
+                self._write_connector(fluxo, mensagem.points)
+
         all_assocs = [a for p in self.pools for a in p.associations]
         if all_assocs:
-            assocs_el = ET.SubElement(root, f"{{{NS}}}Associations")
-            root.remove(assocs_el)
+            assocs_el = ET.Element(f"{{{NS}}}Associations")
             root.insert(list(root).index(wfps_el), assocs_el)
             for assoc in all_assocs:
                 assoc_el = ET.SubElement(assocs_el, f"{{{NS}}}Association", {
@@ -439,18 +469,7 @@ class BizagiGenerator:
                     "Source": assoc.source_id,
                     "Target": assoc.target_id,
                 })
-                cgis = ET.SubElement(assoc_el, f"{{{NS}}}ConnectorGraphicsInfos")
-                cgi  = ET.SubElement(cgis, f"{{{NS}}}ConnectorGraphicsInfo", {
-                    "ToolId":      "BizAgi_Process_Modeler",
-                    "BorderColor": str(BLACK),
-                })
-                self._fmt_block(cgi)
-                for pt in assoc.points:
-                    ET.SubElement(cgi, f"{{{NS}}}Coordinates", {
-                        "XCoordinate": str(int(pt.x)),
-                        "YCoordinate": str(int(pt.y)),
-                    })
-                ET.SubElement(assoc_el, f"{{{NS}}}ExtendedAttributes")
+                self._write_connector(assoc_el, assoc.points)
 
         for p in self.pools:
             wfp = ET.SubElement(wfps_el, f"{{{NS}}}WorkflowProcess", {

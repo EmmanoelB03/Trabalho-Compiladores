@@ -4,9 +4,10 @@ layout.py — AutoLayout: posicionamento topológico de pools/lanes e geração 
 
 from __future__ import annotations
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Dict, List, Tuple
 
-from .models import Pool, Lane, Activity, DataObject, Point
+from .models import Pool, Lane, Activity, DataObject, MessageFlow, Point
 
 
 class AutoLayout:
@@ -21,7 +22,10 @@ class AutoLayout:
     CANVAS_Y   = 50
     POOL_GAP   = 80
 
-    def apply(self, pools: List[Pool], horizontal_steps: dict[str, int] | None = None) -> None:
+    def apply(
+        self, pools: List[Pool], horizontal_steps: dict[str, int] | None = None,
+        message_flows: Sequence[MessageFlow] = (),
+    ) -> None:
         horizontal_steps = horizontal_steps or {}
         pool_y = self.CANVAS_Y
         for pool in pools:
@@ -29,6 +33,43 @@ class AutoLayout:
                 retornos = self._layout_pool(pool, pool_y, horizontal_steps.get(pool.id, self.H_STEP))
                 self._gen_waypoints(pool, retornos)
             pool_y += pool.height + self.POOL_GAP
+        if message_flows:
+            self._layout_mensagens(pools, message_flows)
+
+    def _layout_mensagens(self, pools: list[Pool], mensagens: Sequence[MessageFlow]) -> None:
+        pontas = {pool.id: (pool, pool, indice) for indice, pool in enumerate(pools)}
+        pontas.update(
+            (atividade.id, (pool, atividade, indice))
+            for indice, pool in enumerate(pools)
+            for raia in pool.lanes for atividade in raia.activities
+        )
+        lateral = max(pool.x + pool.width for pool in pools) + self.POOL_GAP / 2
+        for mensagem in mensagens:
+            pool_a, origem, indice_a = pontas[mensagem.source_id]
+            pool_b, destino, indice_b = pontas[mensagem.target_id]
+            descendo = indice_a < indice_b
+            margem = self.POOL_GAP / 2
+            borda_a = pool_a.y + pool_a.height if descendo else pool_a.y
+            borda_b = pool_b.y if descendo else pool_b.y + pool_b.height
+            xa = origem.x + origem.width / 2
+            xb = destino.x + destino.width / 2
+            ya = origem.y + origem.height if descendo else origem.y
+            yb = destino.y if descendo else destino.y + destino.height
+            if abs(indice_a - indice_b) == 1:
+                meio = (borda_a + borda_b) / 2
+                rota = [Point(xa, meio), Point(xb, meio)]
+            else:
+                saida = borda_a + margem if descendo else borda_a - margem
+                chegada = borda_b - margem if descendo else borda_b + margem
+                rota = [
+                    Point(xa, saida), Point(lateral, saida),
+                    Point(lateral, chegada), Point(xb, chegada),
+                ]
+            pontos = [Point(xa, ya), *rota, Point(xb, yb)]
+            mensagem.points = [
+                ponto for indice, ponto in enumerate(pontos)
+                if indice == 0 or ponto != pontos[indice - 1]
+            ]
 
     @staticmethod
     def _needs_layout(pool: Pool) -> bool:

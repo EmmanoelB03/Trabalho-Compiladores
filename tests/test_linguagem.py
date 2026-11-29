@@ -107,3 +107,36 @@ class TestLinguagem(unittest.TestCase):
         for fonte, parametros in ((modelo % 0, {}), (modelo % "d", {"d": 0})):
             with self.assertRaisesRegex(ErroDSL, "espaçamento precisa ser um inteiro positivo"):
                 analisar(fonte, parametros)
+
+    def test_paralelo_ainda_pode_ser_identificador(self):
+        fonte = '''processo paralelo "P" {
+            inicio i "I"
+            tarefa paralelo "Tarefa"
+            paralelo bifurcacao "Gateway"
+            fim f "F"
+            i -> paralelo
+            paralelo -> bifurcacao -> f
+        }'''
+        diagrama, = Parser(fonte).arquivo()
+        processo, = diagrama.processos
+        self.assertEqual(
+            [(e.tipo, e.id.valor) for e in processo.elementos],
+            [("inicio", "i"), ("tarefa", "paralelo"), ("paralelo", "bifurcacao"), ("fim", "f")],
+        )
+        self.assertEqual(analisar(fonte).avisos, [])
+
+    def test_mensagem_exige_pontas_no_diagrama_e_pools_diferentes(self):
+        modelo = '''
+        diagrama d "D" {
+            processo a "A" { inicio i "I" }
+            processo b "B" { inicio i "I" }
+            mensagem a.i -> %s "Mensagem"
+        }'''
+        self.assertEqual(analisar(modelo % "b.i").avisos, [])
+        for ponta, mensagem in (
+            ("a.i", "pools diferentes"),
+            ("b.ausente", "elemento 'ausente' não declarado"),
+            ("externo.i", "processo 'externo' não declarado"),
+        ):
+            with self.subTest(ponta=ponta), self.assertRaisesRegex(ErroDSL, mensagem):
+                analisar(modelo % ponta)

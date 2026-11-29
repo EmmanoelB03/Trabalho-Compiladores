@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from .bizagi.bizagi_generator import BizagiGenerator, BizagiProject
 from .bizagi.layout import AutoLayout
-from .bizagi.models import Activity, Association, DataObject, Lane, Pool, Transition
+from .bizagi.models import Activity, Association, DataObject, Lane, MessageFlow, Pool, Transition
 from .linguagem import Aviso, ENLACES, Parser, Programa, TIPOS_BPMN, validar
 
 SUBTIPOS_EVENTO = {
@@ -28,12 +28,22 @@ def compilar(fonte: str, destino: Path, parametros: dict[str, int]) -> list[Avis
 
     for diagrama, gerador in zip(diagramas, projeto.generators):
         passos = {}
+        atividades = {}
         for processo in diagrama.processos:
             chave = processo.id.valor
             pool = pools[chave]
-            preencher_pool(processo, pool, pools)
+            atividades[chave] = preencher_pool(processo, pool, pools)
             passos[pool.id] = validacao.espacamentos[chave]
-        AutoLayout().apply(gerador.pools, passos)
+        for mensagem in diagrama.mensagens:
+            id_origem, id_destino = (
+                atividades[ponta.processo.valor][ponta.elemento.valor].id
+                if ponta.elemento else pools[ponta.processo.valor].id
+                for ponta in (mensagem.origem, mensagem.destino)
+            )
+            gerador.message_flows.append(
+                MessageFlow(str(uuid4()), id_origem, id_destino, mensagem.nome)
+            )
+        AutoLayout().apply(gerador.pools, passos, gerador.message_flows)
 
     with TemporaryDirectory(dir=destino.parent) as temporario:
         pacote = Path(temporario) / destino.name
@@ -42,7 +52,9 @@ def compilar(fonte: str, destino: Path, parametros: dict[str, int]) -> list[Avis
     return validacao.avisos
 
 
-def preencher_pool(programa: Programa, pool: Pool, pools: dict[str, Pool]) -> None:
+def preencher_pool(
+    programa: Programa, pool: Pool, pools: dict[str, Pool]
+) -> dict[str, Activity]:
     raias = {
         declaracao.valor: Lane(id=str(uuid4()), name=nome)
         for declaracao, nome in programa.raias
@@ -89,6 +101,7 @@ def preencher_pool(programa: Programa, pool: Pool, pools: dict[str, Pool]) -> No
         if isinstance(origem, DataObject) and isinstance(destino, Activity):
             if origem.id not in destino.input_artifact_ids:
                 destino.input_artifact_ids.append(origem.id)
+    return atividades
 
 
 def gerar_dados(programa: Programa, pool: Pool) -> dict[str, DataObject]:

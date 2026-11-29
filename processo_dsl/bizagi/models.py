@@ -68,6 +68,15 @@ class Association:
 
 
 @dataclass
+class MessageFlow:
+    id: str
+    source_id: str
+    target_id: str
+    name: str
+    points: List[Point] = field(default_factory=list)
+
+
+@dataclass
 class Transition:
     id: str = field(default_factory=lambda: __import__('uuid').uuid4().__str__())
     from_id: str = ""
@@ -115,6 +124,7 @@ ACTIVITY_MAP = {
     "sendtask":          ("Implementation", "TaskSend",          TASK_BORDER,  TASK_FILL,  100, 70),
     "receivetask":       ("Implementation", "TaskReceive",       TASK_BORDER,  TASK_FILL,  100, 70),
     "exclusivegateway":  ("Route",          "Exclusive",         GW_BORDER,    GW_FILL,    40, 40),
+    "parallelgateway":   ("Route",          "Parallel",          GW_BORDER,    GW_FILL,    40, 40),
     "callactivity":      ("Implementation", "TaskUser",          TASK_BORDER,  TASK_FILL,  100, 70),
     "intermediatethrowevent": ("Event", "IntermediateEvent", LINK_BORDER, LINK_FILL, 30, 30),
     "intermediatecatchevent": ("Event", "IntermediateEvent", LINK_BORDER, LINK_FILL, 30, 30),

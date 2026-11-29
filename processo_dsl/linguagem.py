@@ -12,6 +12,7 @@ TIPOS_BPMN = {
     "tarefa": "userTask",
     "atividade": "task",
     "exclusivo": "exclusiveGateway",
+    "paralelo": "parallelGateway",
     "manual": "manualTask",
     "envio": "sendTask",
     "recepcao": "receiveTask",
@@ -26,17 +27,25 @@ IDENTIFICADOR = r"[A-Za-z_][A-Za-z_0-9]*"
 PALAVRAS_RESERVADAS = {
     "diagrama", "processo", "raia", "em", "chama", "condicao",
     "dado", "referencia", "de", "associar",
-    "parametro", "inteiro", "layout", "espacamento", *TIPOS_BPMN,
+    "parametro", "inteiro", "layout", "espacamento", *(TIPOS_BPMN.keys() - {"paralelo"}),
 }
+
+INICIOS_ITEM = {*TIPOS_BPMN, "raia", "dado", "referencia", "associar", "parametro", "layout"}
 
 TOKEN = re.compile(
     r'(?P<espaco>\s+|\#[^\n]*)|(?P<texto>"(?:[^"\\\n\r]|\\[^\n\r])*")'
-    rf'|(?P<id>{IDENTIFICADOR})|(?P<numero>-?[0-9]+)|(?P<simbolo>->|[{{}}:\[\]=])'
+    rf'|(?P<id>{IDENTIFICADOR})|(?P<numero>-?[0-9]+)|(?P<simbolo>->|[{{}}:\[\]=.])'
 )
 
 
 class ErroDSL(ValueError):
     pass
+
+
+class ErrosDSL(ErroDSL):
+    def __init__(self, erros: list[ErroDSL]):
+        self.erros = erros
+        super().__init__("\n".join(map(str, erros)))
 
 
 @dataclass(frozen=True)
@@ -50,6 +59,8 @@ class Token:
         return f"linha {self.linha}, coluna {self.coluna}: {mensagem}"
 
     def erro(self, mensagem: str) -> ErroDSL:
+        if self.tipo == "erro":
+            mensagem = self.valor
         return ErroDSL(self.localizar(mensagem))
 
 
@@ -62,7 +73,7 @@ class Aviso:
         return self.token.localizar(self.mensagem)
 
 
-def tokens(fonte: str):
+def tokens(fonte: str, *, recuperar: bool = False):
     linha = coluna = 1
     posicao = 0
     while posicao < len(fonte):
@@ -72,7 +83,17 @@ def tokens(fonte: str):
             mensagem = (
                 "texto não terminado" if caractere == '"' else f"caractere inesperado {caractere!r}"
             )
-            raise Token("", caractere, linha, coluna).erro(mensagem)
+            token = Token("erro", mensagem, linha, coluna)
+            if not recuperar:
+                raise token.erro(mensagem)
+            yield token
+            fim = fonte.find("\n", posicao)
+            if fim == -1:
+                coluna += len(fonte) - posicao
+                break
+            coluna += fim - posicao
+            posicao = fim
+            continue
         valor = trecho.group()
         tipo = trecho.lastgroup
         if tipo != "espaco":
@@ -131,10 +152,24 @@ class Programa:
 
 
 @dataclass
+class PontaMensagem:
+    processo: Token
+    elemento: Token | None
+
+
+@dataclass
+class Mensagem:
+    origem: PontaMensagem
+    destino: PontaMensagem
+    nome: str
+
+
+@dataclass
 class Diagrama:
     id: Token
     nome: str
     processos: list[Programa]
+    mensagens: list[Mensagem] = field(default_factory=list)
 
 
 @dataclass
@@ -145,8 +180,10 @@ class ResultadoValidacao:
 
 class Parser:
     def __init__(self, fonte: str):
-        self.tokens = iter(tokens(fonte))
+        self.tokens = iter(tokens(fonte, recuperar=True))
         self.atual = next(self.tokens)
+        self.seguinte: Token | None = None
+        self.erros: list[ErroDSL] = []
 
     def aceitar(self, valor: str) -> bool:
         if self.atual.valor == valor:
@@ -156,8 +193,14 @@ class Parser:
 
     def avancar(self) -> Token:
         token = self.atual
-        self.atual = next(self.tokens)
+        self.atual = self.seguinte if self.seguinte is not None else next(self.tokens)
+        self.seguinte = None
         return token
+
+    def espiar(self) -> Token:
+        if self.seguinte is None:
+            self.seguinte = next(self.tokens)
+        return self.seguinte
 
     def exigir(self, valor: str) -> None:
         if not self.aceitar(valor):
@@ -169,10 +212,9 @@ class Parser:
         return self.avancar()
 
     def identificador(self) -> Token:
-        token = self.ler("id", "identificador")
-        if token.valor in PALAVRAS_RESERVADAS:
-            raise token.erro(f"{token.valor!r} é uma palavra reservada")
-        return token
+        if self.atual.valor in PALAVRAS_RESERVADAS:
+            raise self.atual.erro(f"{self.atual.valor!r} é uma palavra reservada")
+        return self.ler("id", "identificador")
 
     def texto(self) -> str:
         token = self.ler("texto", "texto entre aspas")
@@ -192,20 +234,51 @@ class Parser:
     def arquivo(self) -> list[Diagrama]:
         diagramas = []
         while self.atual.tipo != "eof":
-            if self.aceitar("diagrama"):
-                id_diagrama = self.identificador()
-                nome = self.texto()
-                self.exigir("{")
-                processos = [self.processo()]
-                while not self.aceitar("}"):
-                    processos.append(self.processo())
-                diagramas.append(Diagrama(id_diagrama, nome, processos))
-            else:
-                processo = self.processo()
-                diagramas.append(Diagrama(processo.id, processo.nome, [processo]))
+            inicio = self.atual
+            try:
+                if self.aceitar("diagrama"):
+                    diagramas.append(self.diagrama())
+                else:
+                    processo = self.processo()
+                    diagramas.append(Diagrama(processo.id, processo.nome, [processo]))
+            except ErroDSL as erro:
+                self.erros.append(erro)
+                self.sincronizar(inicio, {"processo", "diagrama"})
+        if self.erros:
+            raise ErrosDSL(self.erros)
         if not diagramas:
             raise self.atual.erro("esperado um processo ou diagrama")
         return diagramas
+
+    def diagrama(self) -> Diagrama:
+        id_diagrama = self.identificador()
+        nome = self.texto()
+        self.exigir("{")
+        processos = []
+        mensagens = []
+        erros_antes = len(self.erros)
+        while self.atual.tipo != "eof" and self.atual.valor not in {"}", "diagrama"}:
+            inicio = self.atual
+            try:
+                if self.aceitar("mensagem"):
+                    origem = self.ponta_mensagem()
+                    self.exigir("->")
+                    destino = self.ponta_mensagem()
+                    mensagens.append(Mensagem(origem, destino, self.texto()))
+                else:
+                    processos.append(self.processo())
+            except ErroDSL as erro:
+                self.erros.append(erro)
+                self.sincronizar(inicio, {"processo", "diagrama", "mensagem", "}"})
+        fechado = self.fechar_bloco(erros_antes)
+        if fechado and not processos and len(self.erros) == erros_antes:
+            self.erros.append(id_diagrama.erro("esperado um processo no diagrama"))
+        return Diagrama(id_diagrama, nome, processos, mensagens)
+
+    def ponta_mensagem(self) -> PontaMensagem:
+        processo = self.identificador()
+        elemento = self.identificador() if self.aceitar(".") else None
+        return PontaMensagem(processo, elemento)
 
     def processo(self) -> Programa:
         self.exigir("processo")
@@ -213,51 +286,82 @@ class Parser:
         nome = self.texto()
         self.exigir("{")
         programa = Programa(id_processo, nome, [], [], [], None)
-        while not self.aceitar("}"):
-            token = self.atual
-            if token.valor in TIPOS_BPMN:
-                tipo = self.avancar().valor
-                elemento = Elemento(tipo, self.identificador(), self.texto())
-                if tipo == "chamada":
-                    self.exigir("chama")
-                    elemento.chamada = self.identificador()
-                if self.aceitar("em"):
-                    elemento.raia = self.identificador()
-                programa.elementos.append(elemento)
-            elif self.aceitar("raia"):
-                programa.raias.append((self.identificador(), self.texto()))
-            elif self.aceitar("dado"):
-                programa.dados.append(Dado(self.identificador(), self.texto()))
-            elif self.aceitar("referencia"):
-                dado = Dado(self.identificador(), self.texto())
-                self.exigir("de")
-                dado.objeto = self.identificador()
-                programa.dados.append(dado)
-            elif self.aceitar("associar"):
-                origem = self.identificador()
-                self.exigir("->")
-                programa.associacoes.append(Associacao(origem, self.identificador()))
-            elif self.aceitar("parametro"):
-                nome_parametro = self.identificador()
-                self.exigir(":")
-                self.exigir("inteiro")
-                self.exigir("=")
-                numero = self.ler("numero", "número inteiro")
-                programa.parametros.append((nome_parametro, ler_inteiro(numero)))
-            elif self.aceitar("layout"):
-                if programa.espacamento is not None:
-                    raise token.erro("layout já declarado")
-                self.exigir("espacamento")
-                self.exigir("=")
-                if self.atual.tipo == "numero":
-                    programa.espacamento = self.avancar()
-                else:
-                    programa.espacamento = self.identificador()
-            elif token.tipo == "id":
-                programa.fluxos.extend(self.fluxos())
-            else:
-                raise token.erro("esperada uma declaração, conexão ou '}'")
+        limites = {"}", "processo", "diagrama"}
+        erros_antes = len(self.erros)
+        while self.atual.tipo != "eof" and self.atual.valor not in limites:
+            inicio = self.atual
+            try:
+                self.item(programa)
+            except ErroDSL as erro:
+                self.erros.append(erro)
+                self.sincronizar(inicio, limites | INICIOS_ITEM, por_linha=True)
+        self.fechar_bloco(erros_antes)
         return programa
+
+    def fechar_bloco(self, erros_antes: int) -> bool:
+        if self.aceitar("}"):
+            return True
+        if self.atual.tipo != "eof" or len(self.erros) == erros_antes:
+            self.erros.append(self.atual.erro("esperado '}'"))
+        return False
+
+    def sincronizar(self, inicio: Token, limites: set[str], *, por_linha: bool = False) -> None:
+        if self.atual is inicio and self.atual.tipo != "eof":
+            self.avancar()
+        while self.atual.tipo != "eof" and self.atual.valor not in limites:
+            if self.atual.linha > inicio.linha and (
+                self.atual.tipo == "erro" or (por_linha and self.atual.tipo == "id")
+            ):
+                break
+            self.avancar()
+
+    def item(self, programa: Programa) -> None:
+        token = self.atual
+        # "paralelo" continua válido como ID em programas anteriores.
+        if token.valor in TIPOS_BPMN and (
+            token.valor != "paralelo" or self.espiar().valor != "->"
+        ):
+            tipo = self.avancar().valor
+            elemento = Elemento(tipo, self.identificador(), self.texto())
+            if tipo == "chamada":
+                self.exigir("chama")
+                elemento.chamada = self.identificador()
+            if self.aceitar("em"):
+                elemento.raia = self.identificador()
+            programa.elementos.append(elemento)
+        elif self.aceitar("raia"):
+            programa.raias.append((self.identificador(), self.texto()))
+        elif self.aceitar("dado"):
+            programa.dados.append(Dado(self.identificador(), self.texto()))
+        elif self.aceitar("referencia"):
+            dado = Dado(self.identificador(), self.texto())
+            self.exigir("de")
+            dado.objeto = self.identificador()
+            programa.dados.append(dado)
+        elif self.aceitar("associar"):
+            origem = self.identificador()
+            self.exigir("->")
+            programa.associacoes.append(Associacao(origem, self.identificador()))
+        elif self.aceitar("parametro"):
+            nome_parametro = self.identificador()
+            self.exigir(":")
+            self.exigir("inteiro")
+            self.exigir("=")
+            numero = self.ler("numero", "número inteiro")
+            programa.parametros.append((nome_parametro, ler_inteiro(numero)))
+        elif self.aceitar("layout"):
+            if programa.espacamento is not None:
+                raise token.erro("layout já declarado")
+            self.exigir("espacamento")
+            self.exigir("=")
+            if self.atual.tipo == "numero":
+                programa.espacamento = self.avancar()
+            else:
+                programa.espacamento = self.identificador()
+        elif token.tipo == "id":
+            programa.fluxos.extend(self.fluxos())
+        else:
+            raise token.erro("esperada uma declaração, conexão ou '}'")
 
     def fluxos(self) -> list[Fluxo]:
         origem = self.identificador()
@@ -309,7 +413,26 @@ def validar(diagramas: list[Diagrama], argumentos: dict[str, int]) -> ResultadoV
     }
     for diagrama in diagramas:
         validar_enlaces(diagrama, avisos)
+        validar_mensagens(diagrama)
     return ResultadoValidacao(espacamentos, avisos)
+
+
+def validar_mensagens(diagrama: Diagrama) -> None:
+    elementos = {
+        processo.id.valor: {elemento.id.valor for elemento in processo.elementos}
+        for processo in diagrama.processos
+    }
+    for mensagem in diagrama.mensagens:
+        for ponta in (mensagem.origem, mensagem.destino):
+            processo = ponta.processo
+            if processo.valor not in elementos:
+                raise processo.erro(f"processo {processo.valor!r} não declarado neste diagrama")
+            if ponta.elemento and ponta.elemento.valor not in elementos[processo.valor]:
+                raise ponta.elemento.erro(
+                    f"elemento {ponta.elemento.valor!r} não declarado em {processo.valor!r}"
+                )
+        if mensagem.origem.processo.valor == mensagem.destino.processo.valor:
+            raise mensagem.destino.processo.erro("mensagem precisa conectar pools diferentes")
 
 
 def validar_processo(
@@ -364,8 +487,8 @@ def validar_processo(
             avisos.append(Aviso(fluxo.origem, f"fluxo repetido de {origem!r} para {destino!r}"))
         fluxos.add(chave)
     for elemento in programa.elementos:
-        if elemento.tipo == "exclusivo" and elemento.id.valor not in origens:
-            avisos.append(Aviso(elemento.id, "gateway exclusivo sem fluxo de saída"))
+        if elemento.tipo in {"exclusivo", "paralelo"} and elemento.id.valor not in origens:
+            avisos.append(Aviso(elemento.id, f"gateway {elemento.tipo} sem fluxo de saída"))
 
     parametros = {}
     for nome, valor in programa.parametros:

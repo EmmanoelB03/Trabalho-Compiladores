@@ -7,7 +7,7 @@ from xml.etree import ElementTree as ET
 
 from .compilador import compilar
 from .importador import importar
-from .linguagem import ErroDSL, Parser, validar
+from .linguagem import ErroDSL, ErrosDSL, Parser, validar
 
 
 def parametros_do_comando(valores: list[str]) -> dict[str, int]:
@@ -47,16 +47,17 @@ def main() -> int:
     if intermediario is not None:
         caminhos.append(intermediario)
 
+    avisos_importacao: list[str] = []
     try:
         if len({caminho.resolve() for caminho in caminhos}) != len(caminhos):
             raise ErroDSL("entrada, saída e arquivo intermediário devem ter caminhos distintos")
         if args.comando == "importar":
-            fonte = importar(args.entrada)
+            fonte = importar(args.entrada, avisos=avisos_importacao)
             avisos = validar(Parser(fonte).arquivo(), {}).avisos
             args.saida.write_text(fonte, encoding="utf-8")
         else:
             if args.comando == "converter":
-                fonte = importar(args.entrada)
+                fonte = importar(args.entrada, avisos=avisos_importacao)
             else:
                 fonte = args.entrada.read_text(encoding="utf-8")
             avisos = compilar(fonte, args.saida, parametros_do_comando(args.param))
@@ -64,9 +65,16 @@ def main() -> int:
                 intermediario.write_text(fonte, encoding="utf-8")
         for aviso in avisos:
             print(f"Aviso: {aviso}", file=sys.stderr)
+    except ErrosDSL as exc:
+        for erro in exc.erros:
+            print(f"Erro: {erro}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, OverflowError, ET.ParseError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1
+    finally:
+        for aviso in avisos_importacao:
+            print(f"Aviso: {aviso}", file=sys.stderr)
     return 0
 
 
