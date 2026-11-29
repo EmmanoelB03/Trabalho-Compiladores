@@ -7,7 +7,7 @@ from uuid import uuid4
 from .bizagi.bizagi_generator import BizagiGenerator, BizagiProject
 from .bizagi.layout import AutoLayout
 from .bizagi.models import Activity, Association, DataObject, Lane, Pool, Transition
-from .linguagem import ENLACES, Parser, Programa, TIPOS_BPMN, validar
+from .linguagem import Aviso, ENLACES, Parser, Programa, TIPOS_BPMN, validar
 
 SUBTIPOS_EVENTO = {
     **dict.fromkeys(ENLACES, "LinkEvent"),
@@ -15,9 +15,9 @@ SUBTIPOS_EVENTO = {
 }
 
 
-def compilar(fonte: str, destino: Path, parametros: dict[str, int]) -> None:
+def compilar(fonte: str, destino: Path, parametros: dict[str, int]) -> list[Aviso]:
     diagramas = Parser(fonte).arquivo()
-    espacamentos = validar(diagramas, parametros)
+    validacao = validar(diagramas, parametros)
 
     projeto = BizagiProject()
     pools = {}
@@ -32,13 +32,14 @@ def compilar(fonte: str, destino: Path, parametros: dict[str, int]) -> None:
             chave = processo.id.valor
             pool = pools[chave]
             preencher_pool(processo, pool, pools)
-            passos[pool.id] = espacamentos[chave]
+            passos[pool.id] = validacao.espacamentos[chave]
         AutoLayout().apply(gerador.pools, passos)
 
     with TemporaryDirectory(dir=destino.parent) as temporario:
         pacote = Path(temporario) / destino.name
         projeto.save(str(pacote))
         pacote.replace(destino)
+    return validacao.avisos
 
 
 def preencher_pool(programa: Programa, pool: Pool, pools: dict[str, Pool]) -> None:

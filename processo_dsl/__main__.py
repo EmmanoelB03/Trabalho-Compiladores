@@ -52,16 +52,18 @@ def main() -> int:
             raise ErroDSL("entrada, saída e arquivo intermediário devem ter caminhos distintos")
         if args.comando == "importar":
             fonte = importar(args.entrada)
-            validar(Parser(fonte).arquivo(), {})
+            avisos = validar(Parser(fonte).arquivo(), {}).avisos
             args.saida.write_text(fonte, encoding="utf-8")
         else:
             if args.comando == "converter":
                 fonte = importar(args.entrada)
             else:
                 fonte = args.entrada.read_text(encoding="utf-8")
-            compilar(fonte, args.saida, parametros_do_comando(args.param))
+            avisos = compilar(fonte, args.saida, parametros_do_comando(args.param))
             if intermediario is not None:
                 intermediario.write_text(fonte, encoding="utf-8")
+        for aviso in avisos:
+            print(f"Aviso: {aviso}", file=sys.stderr)
     except (OSError, ValueError, OverflowError, ET.ParseError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1

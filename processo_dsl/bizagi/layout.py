@@ -3,7 +3,7 @@ layout.py — AutoLayout: posicionamento topológico de pools/lanes e geração 
 """
 
 from __future__ import annotations
-from collections import defaultdict, deque
+from collections import defaultdict
 from typing import Dict, List, Tuple
 
 from .models import Pool, Lane, Activity, DataObject, Point
@@ -26,8 +26,8 @@ class AutoLayout:
         pool_y = self.CANVAS_Y
         for pool in pools:
             if self._needs_layout(pool):
-                self._layout_pool(pool, pool_y, horizontal_steps.get(pool.id, self.H_STEP))
-                self._gen_waypoints(pool)
+                retornos = self._layout_pool(pool, pool_y, horizontal_steps.get(pool.id, self.H_STEP))
+                self._gen_waypoints(pool, retornos)
             pool_y += pool.height + self.POOL_GAP
 
     @staticmethod
@@ -38,7 +38,9 @@ class AutoLayout:
                     return False
         return True
 
-    def _layout_pool(self, pool: Pool, pool_y: float, horizontal_step: int) -> None:
+    def _layout_pool(
+        self, pool: Pool, pool_y: float, horizontal_step: int
+    ) -> set[tuple[str, str]]:
         pool.x = self.CANVAS_X
         pool.y = pool_y
 
@@ -52,7 +54,7 @@ class AutoLayout:
                 outgoing[t.from_id].append(t.to_id)
                 in_deg[t.to_id] += 1
 
-        columns = self._topo_columns(all_acts, outgoing, in_deg)
+        columns, retornos = self._topo_columns(all_acts, outgoing, in_deg)
         dados_por_raia = self._dados_por_raia(pool)
 
         lane_y_offset = 0
@@ -67,6 +69,7 @@ class AutoLayout:
 
         pool.width  = max(600, max_pool_w)
         pool.height = max(200, lane_y_offset)
+        return retornos
 
     @staticmethod
     def _dados_por_raia(pool: Pool) -> dict[str, list[tuple[DataObject, Activity | None]]]:
@@ -152,47 +155,52 @@ class AutoLayout:
 
                 act.x = cx
                 act.y = cy
+                lane.width = max(lane.width, int(act.x - pool.x + act.width + self.MARGIN_X))
 
     @staticmethod
     def _topo_columns(
         all_acts: Dict[str, Activity],
         outgoing: Dict[str, List[str]],
         in_deg: Dict[str, int],
-    ) -> Dict[str, int]:
-        columns   = {}
-        remaining = dict(in_deg)
-        queue     = deque()
+    ) -> tuple[dict[str, int], set[tuple[str, str]]]:
+        inicios = [chave for chave, ato in all_acts.items() if ato.activity_type == "startEvent"]
+        raizes = [chave for chave in all_acts if in_deg[chave] == 0]
+        visitados = set()
+        ativos = set()
+        ordem = []
+        retornos = set()
 
-        for aid in all_acts:
-            if remaining[aid] == 0:
-                queue.append(aid)
-                columns[aid] = 0
+        # Uma aresta para um ancestral da busca fecha um ciclo.
+        for raiz in (*inicios, *raizes, *all_acts):
+            if raiz in visitados:
+                continue
+            visitados.add(raiz)
+            ativos.add(raiz)
+            pilha = [(raiz, iter(outgoing[raiz]))]
+            while pilha:
+                origem, destinos = pilha[-1]
+                destino = next(destinos, None)
+                if destino is None:
+                    ordem.append(origem)
+                    ativos.remove(origem)
+                    pilha.pop()
+                elif destino in ativos:
+                    retornos.add((origem, destino))
+                elif destino not in visitados:
+                    visitados.add(destino)
+                    ativos.add(destino)
+                    pilha.append((destino, iter(outgoing[destino])))
 
-        if not queue and all_acts:
-            first = next(iter(all_acts))
-            queue.append(first)
-            columns[first] = 0
+        columns = dict.fromkeys(all_acts, 0)
+        for origem in reversed(ordem):
+            for destino in outgoing[origem]:
+                if (origem, destino) not in retornos:
+                    columns[destino] = max(columns[destino], columns[origem] + 1)
+        return columns, retornos
 
-        while queue:
-            aid = queue.popleft()
-            col = columns[aid]
-            for tgt in outgoing.get(aid, []):
-                new_col = col + 1
-                if remaining[tgt] > 0:
-                    columns[tgt] = max(columns.get(tgt, 0), new_col)
-                    remaining[tgt] -= 1
-                    if remaining[tgt] == 0:
-                        queue.append(tgt)
-
-        next_col = max(columns.values(), default=0) + 1
-        for aid in all_acts:
-            if aid not in columns:
-                columns[aid] = next_col
-                next_col += 1
-
-        return columns
-
-    def _gen_waypoints(self, pool: Pool) -> None:
+    def _gen_waypoints(self, pool: Pool, retornos: set[tuple[str, str]]) -> None:
+        fundo = pool.y + pool.height
+        nivel_retorno = fundo
         act_map = {a.id: a for lane in pool.lanes for a in lane.activities}
         for t in pool.transitions:
             if t.points:
@@ -207,11 +215,24 @@ class AutoLayout:
             tx = tgt.x
             ty = tgt.y + tgt.height // 2
 
-            if abs(sy - ty) < 5:
+            if (t.from_id, t.to_id) in retornos:
+                nivel_retorno += 20
+                saida = sx + 8
+                entrada = tx - 8
+                t.points = [
+                    Point(sx, sy), Point(saida, sy), Point(saida, nivel_retorno),
+                    Point(entrada, nivel_retorno), Point(entrada, ty), Point(tx, ty),
+                ]
+            elif abs(sy - ty) < 5:
                 t.points = [Point(sx, sy), Point(tx, ty)]
             else:
                 mid_x = (sx + tx) / 2
                 t.points = [Point(sx, sy), Point(mid_x, sy), Point(mid_x, ty), Point(tx, ty)]
+
+        if nivel_retorno > fundo:
+            reserva = nivel_retorno - fundo + 20
+            pool.height += reserva
+            pool.lanes[-1].height += reserva
 
         elementos = act_map | {dado.id: dado for dado in pool.data_objects}
         for assoc in pool.associations:

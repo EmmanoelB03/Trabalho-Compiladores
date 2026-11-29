@@ -60,11 +60,24 @@ trecho     = "->" id [ "[" ( texto [ condicao ] | condicao ) "]" ] ;
 condicao   = "condicao" texto ;
 parametro  = "parametro" id ":" "inteiro" "=" numero ;
 layout     = "layout" "espacamento" "=" ( numero | id ) ;
+id         = ( letra | "_" ) { letra | digito | "_" } ;
+numero     = [ "-" ] digito { digito } ;
+texto      = ? string JSON sem quebras de linha literais ? ;
+letra      = "A" … "Z" | "a" … "z" ;
+digito     = "0" … "9" ;
 ~~~
 
 Identificadores usam letras ASCII, dígitos e sublinhados, com letra ou
-sublinhado na primeira posição. Textos usam aspas duplas e escapes JSON.
-O comentário começa com `#` e acaba no fim da linha.
+sublinhado na primeira posição. O lexer reconhece identificadores, inteiros,
+textos e os símbolos `->`, `{`, `}`, `:`, `[`, `]` e `=`. Textos usam
+aspas duplas e escapes JSON. Quebras de linha em textos devem ser escapadas
+e os caracteres decodificados precisam ser válidos em XML. O comentário
+começa com `#` e acaba no fim da linha.
+
+Palavras reservadas para uso na gramática incluem `diagrama`, `processo`,
+`raia`, `em`, `chamada`, `chama`, `condicao`, `dado`, `referencia`,
+`de`, `associar`, `parametro`, `inteiro`, `layout`, `espacamento` e
+todos os tipos listados na regra `tipo`.
 
 O parser expande as cadeias em transições individuais. A análise semântica
 verifica declarações duplicadas, referências a elementos e parâmetros,
@@ -72,6 +85,26 @@ conexões de entrada em eventos de início ou de saída em eventos de fim,
 e espaçamento positivo. Erros na fonte da DSL indicam a linha e a coluna.
 Por exemplo, `decidir -> arquivar` passa pelo parser, mas a análise
 semântica rejeita o programa se `arquivar` não tiver sido declarado.
+
+### Diagnósticos
+
+O analisador rejeita fluxos que saem de um enlace de envio ou entram em um
+enlace de recepção. O envio precisa de uma recepção com o mesmo nome no
+diagrama. A validação procura primeiro no mesmo processo e depois nos
+outros pools. O evento `mensagem_recepcao` segue as regras de fluxo dos
+demais eventos intermediários.
+
+Avisos indicam recepção sem envio, destinos de enlace ambíguos, recepções
+repetidas no mesmo processo, processo com elementos mas sem início,
+gateway exclusivo sem saída, fluxo repetido e associação que não conecta
+um elemento de fluxo a um dado. A CLI envia erros e avisos para `stderr`.
+Avisos permitem a compilação com código de saída zero.
+
+| Etapa | Entrada incorreta | Trecho do diagnóstico |
+| --- | --- | --- |
+| Léxica | `processo p "P` | `linha 1, coluna 12: texto não terminado` |
+| Sintática | `i -> }` em uma nova linha dentro do processo | `coluna 6: esperado identificador` |
+| Semântica | `i -> a` sem declarar `a`, com `i` declarado | `coluna 6: elemento 'a' não declarado` |
 
 Um `processo` no nível superior gera um diagrama próprio. O bloco
 `diagrama` agrupa processos que aparecem como pools no mesmo diagrama.
@@ -97,11 +130,30 @@ mensagem_recepcao resposta "Aguardar resposta"
 Uma associação de uma atividade para um dado registra uma saída. No sentido
 inverso, registra uma entrada.
 
-O espaçamento horizontal padrão é 180. O programa pode definir um valor
-literal ou ler um parâmetro inteiro. Use `--param` para sobrescrever o valor
+O espaçamento horizontal padrão é 180. O programa pode definir um inteiro
+positivo ou ler um parâmetro inteiro. Use `--param` para sobrescrever o valor
 de um parâmetro declarado na DSL. Por exemplo, compile o mesmo `.proc`
 com `distancia=180` e `distancia=260` para comparar o posicionamento dos
 elementos nos dois arquivos `.bpm`. As conexões permanecem as mesmas.
+
+## Etapas do compilador
+
+O parser descendente recursivo consome os tokens e constrói a AST. O nó
+`Diagrama` reúne um ou mais nós `Programa`. Cada programa representa um
+processo e mantém seus `Elemento`, `Fluxo`, `Dado` e `Associacao`, além das
+raias e das opções de layout. Uma cadeia textual de setas gera um `Fluxo`
+por conexão.
+
+A análise semântica indexa os diagramas e processos no arquivo e mantém
+tabelas locais de raias, elementos, dados e parâmetros. Chamadas consultam
+a tabela de processos. Enlaces são verificados no diagrama. Fluxos e
+associações consultam os identificadores do próprio processo.
+
+O compilador transforma a AST validada no modelo interno Bizagi, calcula o
+layout e serializa o XPDL em `Diagram.xml` dentro do pacote `.bpm`. No layout,
+uma busca em profundidade iterativa identifica arestas de retorno. O
+cálculo das colunas usa o caminho mais longo sem essas arestas, que
+continuam presentes no XML e recebem uma rota abaixo dos elementos.
 
 ## Estrutura do projeto
 
@@ -112,6 +164,7 @@ elementos nos dois arquivos `.bpm`. As conexões permanecem as mesmas.
 | [compilador.py](processo_dsl/compilador.py) | Transforma o programa validado no modelo interno usado pelo gerador. |
 | [bizagi/](processo_dsl/bizagi/) | Contém o modelo de dados, o cálculo de layout e a geração do pacote `.bpm`. |
 | [exemplos/](exemplos/) | Contém o BPMN de demonstração e o arquivo intermediário correspondente. |
+| [tests/](tests/) | Exercita a linguagem, o importador, a CLI e o XML gerado. |
 
 ## Subconjunto BPMN
 
@@ -127,16 +180,23 @@ importados ficam no `.proc`, que pode ser compilado sozinho.
 
 O layout é recalculado. Quando um BPMN não indica a raia de uma atividade
 com `flowNodeRef`, o importador usa as posições verticais do BPMN DI para
-inferir a raia. Fluxos de mensagem, raias aninhadas com conteúdo,
-subprocessos embutidos e fluxos padrão ainda estão fora do subconjunto.
+inferir a raia. O subconjunto ainda exclui gateways paralelos, anotações
+de texto, fluxos de mensagem, raias aninhadas com conteúdo, subprocessos
+embutidos, fluxos padrão, `dataInputAssociation`, `dataOutputAssociation`
+e extensões de outras ferramentas.
 
 ## Validação da saída
+
+~~~bash
+python3 -m unittest discover -s tests -v
+~~~
 
 O exemplo foi verificado pelos XMLs internos do pacote `.bpm`. A saída
 contém seis atividades e seis transições, com os rótulos **Sim** e **Não**
 nas saídas do gateway. Também foi verificado que o parâmetro de espaçamento
-altera as coordenadas geradas. O BPMN **Substituição de componentes e reparo**
-também foi testado com **Acionar garantia**. O pacote contém dois diagramas,
+altera as coordenadas geradas. Os arquivos de teste externos vieram da
+cópia local de `bpmnToBpm`. O BPMN **Substituição de componentes e reparo**
+foi testado com **Acionar garantia**. O pacote contém dois diagramas,
 36 atividades e 32 transições. O BPMN **Inclusão de novo tipo de documento no
 SEI** gera um diagrama com 29 atividades, 25 transições, cinco objetos de
 dados, cinco associações e uma recepção de mensagem. A abertura no Bizagi

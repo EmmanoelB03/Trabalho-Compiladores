@@ -7,6 +7,7 @@ Responsáveis por serializar pools/lanes/activities no formato XML/ZIP do Bizagi
 
 from __future__ import annotations
 import io
+import sys
 import uuid
 import zipfile
 from datetime import datetime
@@ -14,7 +15,7 @@ from typing import List, Tuple
 from xml.etree import ElementTree as ET
 
 from .models import (
-    Pool, Lane, Activity, DataObject, Association, Transition, Point,
+    Pool, Activity, DataObject,
     ACTIVITY_MAP, WHITE, BLACK,
 )
 
@@ -109,7 +110,7 @@ class BizagiGenerator:
             if p.width == 0 or p.height == 0:
                 warnings.append(f"Pool '{p.name}' tem dimensão zero ({p.width}x{p.height}).")
             for l in p.lanes:
-                if not l.activities:
+                if not l.activities and l.name:
                     warnings.append(f"Lane '{l.name}' em '{p.name}' está vazia.")
                 for a in l.activities:
                     if a.id in seen_ids:
@@ -136,8 +137,6 @@ class BizagiGenerator:
                     errors.append(f"Transition '{t.id}': from_id '{t.from_id}' não existe.")
                 if t.to_id not in all_activity_ids:
                     errors.append(f"Transition '{t.id}': to_id '{t.to_id}' não existe.")
-                if t.from_id == t.to_id:
-                    warnings.append(f"Transition '{t.id}' é um self-loop.")
             for assoc in p.associations:
                 if assoc.source_id not in all_known_ids:
                     errors.append(f"Association '{assoc.id}': source '{assoc.source_id}' não existe.")
@@ -147,64 +146,17 @@ class BizagiGenerator:
         return errors, warnings
 
     # ------------------------------------------------------------------
-    # Recalculo de bounds
-    # ------------------------------------------------------------------
-
-    def _recalculate_bounds(self):
-        MARGIN   = 60
-        POOL_GAP = 40
-        for p in self.pools:
-            min_w, min_h = 500, 200
-            for l in p.lanes:
-                lane_max_x = 0
-                lane_max_y = 0
-                for a in l.activities:
-                    rel_x = (a.x - p.x) + a.width + MARGIN
-                    rel_y = (a.y - l.y) + a.height + MARGIN
-                    lane_max_x = max(lane_max_x, rel_x)
-                    lane_max_y = max(lane_max_y, rel_y)
-                l.width  = max(l.width  or min_w, int(lane_max_x))
-                l.height = max(l.height or min_h, int(lane_max_y))
-            if p.lanes:
-                p.width  = max(min_w, max(l.width for l in p.lanes))
-                p.height = sum(l.height for l in p.lanes)
-            else:
-                p.width  = max(p.width,  min_w)
-                p.height = max(p.height, min_h)
-
-        if len(self.pools) > 1:
-            self.pools.sort(key=lambda p: p.y)
-            cursor_y = self.pools[0].y
-            for pool in self.pools:
-                old_y  = pool.y
-                pool.y = cursor_y
-                delta  = pool.y - old_y
-                if delta == 0:
-                    cursor_y = pool.y + pool.height + POOL_GAP
-                    continue
-                for lane in pool.lanes:
-                    lane.y += delta
-                    for act in lane.activities:
-                        act.y += delta
-                for dado in pool.data_objects:
-                    dado.y += delta
-                for conexao in (*pool.transitions, *pool.associations):
-                    conexao.points = [Point(pt.x, pt.y + delta) for pt in conexao.points]
-                cursor_y = pool.y + pool.height + POOL_GAP
-
-    # ------------------------------------------------------------------
     # Serialização
     # ------------------------------------------------------------------
 
     def make_diag_bytes(self) -> bytes:
         errors, warnings = self._validate()
         for w in warnings:
-            print(f"  [AVISO] {w}")
+            print(f"Aviso: {w}", file=sys.stderr)
         if errors:
             for e in errors:
-                print(f"  [ERRO]  {e}")
+                print(f"Erro: {e}", file=sys.stderr)
             raise ValueError(f"Conversão abortada: {len(errors)} erro(s) crítico(s).")
-        self._recalculate_bounds()
 
         diag_buf = io.BytesIO()
         with zipfile.ZipFile(diag_buf, "w", zipfile.ZIP_DEFLATED) as zd:
@@ -221,11 +173,6 @@ class BizagiGenerator:
             zd.writestr("Actions.xml",
                 b'<?xml version="1.0" encoding="utf-8"?><DiagramActions />')
         return diag_buf.getvalue()
-
-    def save(self, path: str):
-        projeto = BizagiProject()
-        projeto.add(self)
-        projeto.save(path)
 
     def _xml_model_info(self) -> bytes:
         return (
@@ -278,7 +225,9 @@ class BizagiGenerator:
         NS = self.NS
         a_el = ET.SubElement(parent, f"{{{NS}}}Activity", {"Id": a.id, "Name": a.name})
         tag_lower = a.activity_type.lower()
-        info = next((v for k, v in ACTIVITY_MAP.items() if k in tag_lower), ACTIVITY_MAP["usertask"])
+        info = ACTIVITY_MAP.get(tag_lower)
+        if info is None:
+            raise ValueError(f"Tipo Bizagi desconhecido para {a.name!r}: {a.activity_type!r}")
         tag_type, sub_tag, border, fill, def_w, def_h = info
 
         if tag_type == "Route":
@@ -308,7 +257,8 @@ class BizagiGenerator:
                 ET.SubElement(impl, f"{{{NS}}}SubFlow", {"Id": a.subflow_id})
             else:
                 tk = ET.SubElement(impl, f"{{{NS}}}Task")
-                ET.SubElement(tk, f"{{{NS}}}{sub_tag}")
+                if sub_tag:
+                    ET.SubElement(tk, f"{{{NS}}}{sub_tag}")
 
         if a.input_artifact_ids:
             isets = ET.SubElement(a_el, f"{{{NS}}}InputSets")

@@ -1,5 +1,6 @@
 """Análise léxica, sintática e semântica da linguagem intermediária."""
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 import json
 import re
@@ -45,8 +46,20 @@ class Token:
     linha: int
     coluna: int
 
+    def localizar(self, mensagem: str) -> str:
+        return f"linha {self.linha}, coluna {self.coluna}: {mensagem}"
+
     def erro(self, mensagem: str) -> ErroDSL:
-        return ErroDSL(f"linha {self.linha}, coluna {self.coluna}: {mensagem}")
+        return ErroDSL(self.localizar(mensagem))
+
+
+@dataclass(frozen=True)
+class Aviso:
+    token: Token
+    mensagem: str
+
+    def __str__(self) -> str:
+        return self.token.localizar(self.mensagem)
 
 
 def tokens(fonte: str):
@@ -55,9 +68,11 @@ def tokens(fonte: str):
     while posicao < len(fonte):
         trecho = TOKEN.match(fonte, posicao)
         if trecho is None:
-            raise ErroDSL(
-                f"linha {linha}, coluna {coluna}: caractere inesperado {fonte[posicao]!r}"
+            caractere = fonte[posicao]
+            mensagem = (
+                "texto não terminado" if caractere == '"' else f"caractere inesperado {caractere!r}"
             )
+            raise Token("", caractere, linha, coluna).erro(mensagem)
         valor = trecho.group()
         tipo = trecho.lastgroup
         if tipo != "espaco":
@@ -120,6 +135,12 @@ class Diagrama:
     id: Token
     nome: str
     processos: list[Programa]
+
+
+@dataclass
+class ResultadoValidacao:
+    espacamentos: dict[str, int]
+    avisos: list[Aviso]
 
 
 class Parser:
@@ -267,7 +288,7 @@ def ler_inteiro(token: Token) -> int:
         raise token.erro("inteiro grande demais") from exc
 
 
-def validar(diagramas: list[Diagrama], argumentos: dict[str, int]) -> dict[str, int]:
+def validar(diagramas: list[Diagrama], argumentos: dict[str, int]) -> ResultadoValidacao:
     nomes_diagramas = set()
     processos = {}
     for diagrama in diagramas:
@@ -281,14 +302,19 @@ def validar(diagramas: list[Diagrama], argumentos: dict[str, int]) -> dict[str, 
     declarados = {nome.valor for p in processos.values() for nome, _ in p.parametros}
     for nome in argumentos.keys() - declarados:
         raise ErroDSL(f"parâmetro {nome!r} não declarado")
-    return {
-        nome: validar_processo(processo, argumentos, processos)
+    avisos: list[Aviso] = []
+    espacamentos = {
+        nome: validar_processo(processo, argumentos, processos, avisos)
         for nome, processo in processos.items()
     }
+    for diagrama in diagramas:
+        validar_enlaces(diagrama, avisos)
+    return ResultadoValidacao(espacamentos, avisos)
 
 
 def validar_processo(
-    programa: Programa, argumentos: dict[str, int], processos: dict[str, Programa]
+    programa: Programa, argumentos: dict[str, int], processos: dict[str, Programa],
+    avisos: list[Aviso],
 ) -> int:
     raias = set()
     for raia, _ in programa.raias:
@@ -310,18 +336,36 @@ def validar_processo(
             )
         if elemento.tipo in ENLACES and not elemento.nome.strip():
             raise elemento.id.erro("um evento de ligação precisa de nome")
-    validar_dados(programa, elementos)
+    validar_dados(programa, elementos, avisos)
     if not elementos and not programa.dados:
         raise programa.id.erro("o processo precisa de pelo menos um elemento")
+    if elementos and "inicio" not in elementos.values():
+        avisos.append(Aviso(programa.id, "processo sem evento de início"))
 
+    fluxos = set()
+    origens = set()
     for fluxo in programa.fluxos:
         for referencia in (fluxo.origem, fluxo.destino):
             if referencia.valor not in elementos:
                 raise referencia.erro(f"elemento {referencia.valor!r} não declarado")
-        if elementos[fluxo.origem.valor] == "fim":
+        origem = fluxo.origem.valor
+        destino = fluxo.destino.valor
+        origens.add(origem)
+        if elementos[origem] == "fim":
             raise fluxo.origem.erro("evento de fim não pode ter fluxo de saída")
-        if elementos[fluxo.destino.valor] == "inicio":
+        if elementos[destino] == "inicio":
             raise fluxo.destino.erro("evento de início não pode receber fluxo")
+        if elementos[origem] == "enlace_envio":
+            raise fluxo.origem.erro("evento de envio de enlace não pode ter fluxo de saída")
+        if elementos[destino] == "enlace_recepcao":
+            raise fluxo.destino.erro("evento de recepção de enlace não pode receber fluxo")
+        chave = (origem, destino, fluxo.rotulo, fluxo.condicao)
+        if chave in fluxos:
+            avisos.append(Aviso(fluxo.origem, f"fluxo repetido de {origem!r} para {destino!r}"))
+        fluxos.add(chave)
+    for elemento in programa.elementos:
+        if elemento.tipo == "exclusivo" and elemento.id.valor not in origens:
+            avisos.append(Aviso(elemento.id, "gateway exclusivo sem fluxo de saída"))
 
     parametros = {}
     for nome, valor in programa.parametros:
@@ -343,7 +387,7 @@ def validar_processo(
     return valor
 
 
-def validar_dados(programa: Programa, elementos: dict[str, str]) -> None:
+def validar_dados(programa: Programa, elementos: dict[str, str], avisos: list[Aviso]) -> None:
     ids = set(elementos)
     objetos = set()
     for dado in programa.dados:
@@ -360,3 +404,40 @@ def validar_dados(programa: Programa, elementos: dict[str, str]) -> None:
         for ponta in (associacao.origem, associacao.destino):
             if ponta.valor not in ids:
                 raise ponta.erro(f"elemento da associação {ponta.valor!r} não declarado")
+        origem_atividade = associacao.origem.valor in elementos
+        destino_atividade = associacao.destino.valor in elementos
+        if origem_atividade == destino_atividade:
+            avisos.append(Aviso(
+                associacao.origem, "a associação deveria ligar um elemento de fluxo a um dado"
+            ))
+
+
+def validar_enlaces(diagrama: Diagrama, avisos: list[Aviso]) -> None:
+    recepcoes = defaultdict(list)
+    envios = []
+    for processo in diagrama.processos:
+        for elemento in processo.elementos:
+            if elemento.tipo == "enlace_recepcao":
+                recepcoes[elemento.nome].append((processo.id.valor, elemento.id))
+            elif elemento.tipo == "enlace_envio":
+                envios.append((processo.id.valor, elemento))
+
+    com_envio = set()
+    for processo, envio in envios:
+        candidatas = recepcoes[envio.nome]
+        locais = [token for dono, token in candidatas if dono == processo]
+        alvos = locais or [token for _, token in candidatas]
+        if not alvos:
+            raise envio.id.erro(f"enlace {envio.nome!r} sem recepção no diagrama")
+        if len(alvos) > 1:
+            avisos.append(Aviso(envio.id, f"recepção ambígua para o enlace {envio.nome!r}"))
+        com_envio.update(alvos)
+
+    for nome, candidatas in recepcoes.items():
+        locais = set()
+        for processo, token in candidatas:
+            if processo in locais:
+                avisos.append(Aviso(token, f"recepção repetida do enlace {nome!r} no processo"))
+            locais.add(processo)
+            if token not in com_envio:
+                avisos.append(Aviso(token, f"enlace {nome!r} sem envio correspondente"))

@@ -3,7 +3,6 @@ models.py — Dataclasses, constantes de cores, mapa de tipos e utilitários bá
 """
 
 from __future__ import annotations
-import re
 from dataclasses import dataclass, field
 from typing import List
 
@@ -22,12 +21,6 @@ END_BORDER   = -6_750_208
 END_FILL     = -1_135_958
 LINK_BORDER  = -6_909_623
 LINK_FILL    = -66_833
-
-
-def clean_name(name: str) -> str:
-    if not name:
-        return ""
-    return re.sub(r'\s+', ' ', name.strip())
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +116,7 @@ ACTIVITY_MAP = {
     "receivetask":       ("Implementation", "TaskReceive",       TASK_BORDER,  TASK_FILL,  100, 70),
     "exclusivegateway":  ("Route",          "Exclusive",         GW_BORDER,    GW_FILL,    40, 40),
     "callactivity":      ("Implementation", "TaskUser",          TASK_BORDER,  TASK_FILL,  100, 70),
-    "intermediatethrow": ("Event",          "IntermediateEvent", LINK_BORDER,  LINK_FILL,  30, 30),
-    "intermediatecatch": ("Event",          "IntermediateEvent", LINK_BORDER,  LINK_FILL,  30, 30),
-    "task":              ("Implementation", "TaskUser",          TASK_BORDER,  TASK_FILL,  100, 70),
+    "intermediatethrowevent": ("Event", "IntermediateEvent", LINK_BORDER, LINK_FILL, 30, 30),
+    "intermediatecatchevent": ("Event", "IntermediateEvent", LINK_BORDER, LINK_FILL, 30, 30),
+    "task":              ("Implementation", "",                  TASK_BORDER,  TASK_FILL,  100, 70),
 }
