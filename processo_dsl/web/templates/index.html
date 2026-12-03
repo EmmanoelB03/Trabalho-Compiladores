@@ -3,62 +3,108 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Processo DSL — compilador</title>
+  <title>Processo DSL</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <p class="eyebrow">Disciplina de Compiladores</p>
-      <h1>Processo DSL</h1>
+  <header class="appbar">
+    <div class="brand" aria-label="Processo DSL">
+      <span class="brand-mark" aria-hidden="true">P/</span>
+      <span class="brand-name">Processo DSL</span>
+      <span class="brand-context">linguagem de processos</span>
     </div>
-    <p class="subtitle">Editor, análise e geração de processos Bizagi</p>
+    <div class="appbar-meta">Compiladores · BPMN</div>
   </header>
 
-  <main class="workspace">
-    <section class="toolbar" aria-label="Operações">
-      <label>Exemplo
-        <select id="exemplo"><option value="">Selecione…</option></select>
-      </label>
-      <button id="carregar">Carregar exemplo</button>
-      <label class="file-button">Importar BPMN
-        <input id="bpmn" type="file" accept=".bpmn" multiple>
-      </label>
-      <label>Parâmetros
+  <main class="app-shell">
+    <section class="toolbar" aria-label="Ações do projeto">
+      <div class="toolbar-group">
+        <button id="novo" type="button">Novo</button>
+        <button id="abrir" type="button">Abrir DSL</button>
+        <button id="salvar" type="button">Salvar</button>
+        <input id="arquivoProc" type="file" accept=".proc,text/plain" hidden>
+      </div>
+      <div class="toolbar-divider" aria-hidden="true"></div>
+      <div class="toolbar-group examples-group">
+        <label for="exemplo">Exemplos</label>
+        <select id="exemplo"><option value="">Selecionar…</option></select>
+        <button id="carregar" type="button">Carregar</button>
+        <label class="import-button">Importar BPMN
+          <input id="bpmn" type="file" accept=".bpmn" multiple>
+        </label>
+      </div>
+      <div class="toolbar-spacer"></div>
+      <label class="parameter-field" for="parametros">Parâmetros
         <input id="parametros" value="" placeholder="distancia=180">
       </label>
-      <button id="analisar" class="primary">Analisar</button>
-      <button id="compilar">Compilar .bpm</button>
-      <button id="limpar">Limpar</button>
+      <button id="analisar" type="button">Analisar</button>
+      <button id="compilar" type="button" class="compile-button">Compilar</button>
     </section>
 
-    <section class="editor-panel">
-      <div class="panel-heading"><h2>Editor DSL</h2><span id="status">Pronto</span></div>
-      <div class="editor-wrap">
-        <pre id="linhas" aria-hidden="true">1</pre>
-        <textarea id="fonte" spellcheck="false" aria-label="Código da DSL"></textarea>
-      </div>
+    <section class="workbench" aria-label="Área de trabalho">
+      <section class="pane editor-pane" aria-labelledby="editor-title">
+        <div class="pane-header">
+          <div>
+            <span class="pane-kicker">Fonte</span>
+            <h1 id="editor-title">Editor DSL</h1>
+          </div>
+          <span id="arquivoAtual" class="file-label">sem arquivo</span>
+        </div>
+        <div class="editor-wrap">
+          <pre id="linhas" aria-hidden="true">1</pre>
+          <textarea id="fonte" spellcheck="false" aria-label="Código da DSL" placeholder="Escreva um processo ou carregue um exemplo…"></textarea>
+        </div>
+      </section>
+
+      <section class="pane preview-pane" aria-labelledby="preview-title">
+        <div class="pane-header preview-header">
+          <div>
+            <span class="pane-kicker">Modelo validado</span>
+            <h2 id="preview-title">Prévia do processo</h2>
+          </div>
+          <div class="zoom-controls" aria-label="Controles de zoom">
+            <button id="zoomMenos" type="button" aria-label="Diminuir zoom">−</button>
+            <span id="zoomValor">100%</span>
+            <button id="zoomMais" type="button" aria-label="Aumentar zoom">+</button>
+          </div>
+        </div>
+        <div id="preview" class="preview-stage">
+          <div class="empty-state">
+            <span class="empty-mark" aria-hidden="true">◇</span>
+            <p>Nenhum processo analisado</p>
+            <span>Execute a análise para visualizar o grafo.</span>
+          </div>
+        </div>
+        <div class="preview-note">Visualização acadêmica baseada na AST validada.</div>
+      </section>
     </section>
 
-    <section class="results">
-      <div class="tabs" role="tablist">
-        <button class="tab active" data-tab="tokens">Tokens</button>
-        <button class="tab" data-tab="arvore">Árvore sintática</button>
-        <button class="tab" data-tab="ast">AST</button>
-        <button class="tab" data-tab="semantica">Análise semântica</button>
-        <button class="tab" data-tab="saida">Saída</button>
+    <section class="analysis-pane" aria-label="Resultados da análise">
+      <div class="analysis-tabs" role="tablist" aria-label="Etapas do compilador">
+        <button class="tab active" id="tab-diagnosticos" role="tab" aria-selected="true" aria-controls="diagnosticos" data-tab="diagnosticos">Diagnósticos</button>
+        <button class="tab" id="tab-tokens" role="tab" aria-selected="false" aria-controls="tokens" data-tab="tokens">Tokens</button>
+        <button class="tab" id="tab-arvore" role="tab" aria-selected="false" aria-controls="arvore" data-tab="arvore">Árvore sintática</button>
+        <button class="tab" id="tab-ast" role="tab" aria-selected="false" aria-controls="ast" data-tab="ast">AST</button>
+        <button class="tab" id="tab-semantica" role="tab" aria-selected="false" aria-controls="semantica" data-tab="semantica">Semântica</button>
+        <button class="tab" id="tab-saida" role="tab" aria-selected="false" aria-controls="saida" data-tab="saida">Saída</button>
       </div>
-      <div id="tokens" class="tab-content active"></div>
-      <pre id="arvore" class="tab-content code-output">Aguardando análise.</pre>
-      <pre id="ast" class="tab-content code-output">Aguardando análise.</pre>
-      <div id="semantica" class="tab-content">Aguardando análise.</div>
-      <div id="saida" class="tab-content">
-        <p class="muted">O arquivo .bpm será disponibilizado após uma compilação válida.</p>
-        <div id="preview" class="preview"></div>
-      </div>
+      <div id="diagnosticos" class="analysis-content active" role="tabpanel" aria-labelledby="tab-diagnosticos"><div class="empty-inline">Aguardando análise.</div></div>
+      <div id="tokens" class="analysis-content" role="tabpanel" aria-labelledby="tab-tokens"></div>
+      <pre id="arvore" class="analysis-content code-output" role="tabpanel" aria-labelledby="tab-arvore">Aguardando análise.</pre>
+      <pre id="ast" class="analysis-content code-output" role="tabpanel" aria-labelledby="tab-ast">Aguardando análise.</pre>
+      <div id="semantica" class="analysis-content" role="tabpanel" aria-labelledby="tab-semantica"><div class="empty-inline">Aguardando análise.</div></div>
+      <div id="saida" class="analysis-content" role="tabpanel" aria-labelledby="tab-saida"><div class="empty-inline">O arquivo compilado aparecerá aqui.</div></div>
     </section>
   </main>
-  <footer>Prévia gráfica acadêmica baseada na AST validada. Ela não substitui o Bizagi Modeler.</footer>
+
+  <footer class="statusbar" aria-live="polite">
+    <span class="status-dot" aria-hidden="true"></span>
+    <span id="status">Pronto</span>
+    <span class="status-separator" aria-hidden="true">·</span>
+    <span id="posicao">Ln 1, Col 1</span>
+    <span class="status-spacer"></span>
+    <span id="contagem">Nenhuma análise executada</span>
+  </footer>
   <script src="/static/app.js"></script>
 </body>
 </html>
