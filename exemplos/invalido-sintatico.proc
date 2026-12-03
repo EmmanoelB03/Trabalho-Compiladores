@@ -1,0 +1,3 @@
+processo erro_sintatico "Fonte inválida" {
+    tarefa tarefa_sem_nome
+}

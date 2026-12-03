@@ -1,0 +1,13 @@
+processo paralelo_demo "Atividades paralelas" {
+    inicio inicioEvento "Início"
+    paralelo abrir "Abrir atividades"
+    tarefa uma "Atividade A"
+    tarefa duas "Atividade B"
+    paralelo fechar "Reunir atividades"
+    fim fimEvento "Fim"
+
+    inicioEvento -> abrir
+    abrir -> uma -> fechar
+    abrir -> duas -> fechar
+    fechar -> fimEvento
+}

@@ -1,0 +1,4 @@
+processo erro_semantico "Fonte inválida" {
+    inicio inicioEvento "Início"
+    inicioEvento -> ausente
+}

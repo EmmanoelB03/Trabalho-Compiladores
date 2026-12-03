@@ -1,0 +1,7 @@
+processo sequencial "Processo sequencial" {
+    inicio inicioEvento "Início"
+    tarefa executar "Executar tarefa"
+    fim fimEvento "Fim"
+
+    inicioEvento -> executar -> fimEvento
+}

@@ -1,0 +1,10 @@
+processo dados "Objetos de dados" {
+    inicio inicioEvento "Início"
+    tarefa analisar "Analisar documento"
+    fim fimEvento "Fim"
+    dado documento "Documento"
+    referencia formulario "Formulário" de documento
+    associar formulario -> analisar
+    associar analisar -> documento
+    inicioEvento -> analisar -> fimEvento
+}
