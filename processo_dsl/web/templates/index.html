@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Processo DSL — compilador</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">Disciplina de Compiladores</p>
+      <h1>Processo DSL</h1>
+    </div>
+    <p class="subtitle">Editor, análise e geração de processos Bizagi</p>
+  </header>
+
+  <main class="workspace">
+    <section class="toolbar" aria-label="Operações">
+      <label>Exemplo
+        <select id="exemplo"><option value="">Selecione…</option></select>
+      </label>
+      <button id="carregar">Carregar exemplo</button>
+      <label class="file-button">Importar BPMN
+        <input id="bpmn" type="file" accept=".bpmn" multiple>
+      </label>
+      <label>Parâmetros
+        <input id="parametros" value="" placeholder="distancia=180">
+      </label>
+      <button id="analisar" class="primary">Analisar</button>
+      <button id="compilar">Compilar .bpm</button>
+      <button id="limpar">Limpar</button>
+    </section>
+
+    <section class="editor-panel">
+      <div class="panel-heading"><h2>Editor DSL</h2><span id="status">Pronto</span></div>
+      <div class="editor-wrap">
+        <pre id="linhas" aria-hidden="true">1</pre>
+        <textarea id="fonte" spellcheck="false" aria-label="Código da DSL"></textarea>
+      </div>
+    </section>
+
+    <section class="results">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="tokens">Tokens</button>
+        <button class="tab" data-tab="arvore">Árvore sintática</button>
+        <button class="tab" data-tab="ast">AST</button>
+        <button class="tab" data-tab="semantica">Análise semântica</button>
+        <button class="tab" data-tab="saida">Saída</button>
+      </div>
+      <div id="tokens" class="tab-content active"></div>
+      <pre id="arvore" class="tab-content code-output">Aguardando análise.</pre>
+      <pre id="ast" class="tab-content code-output">Aguardando análise.</pre>
+      <div id="semantica" class="tab-content">Aguardando análise.</div>
+      <div id="saida" class="tab-content">
+        <p class="muted">O arquivo .bpm será disponibilizado após uma compilação válida.</p>
+        <div id="preview" class="preview"></div>
+      </div>
+    </section>
+  </main>
+  <footer>Prévia gráfica acadêmica baseada na AST validada. Ela não substitui o Bizagi Modeler.</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>
