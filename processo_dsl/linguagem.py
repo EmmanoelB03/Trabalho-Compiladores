@@ -4,6 +4,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 import json
 import re
+from pathlib import Path
+
+from lark import Lark, Token as LarkToken, Transformer
+from lark.exceptions import UnexpectedCharacters, UnexpectedInput, UnexpectedToken
 
 ESPACAMENTO_PADRAO = 180
 TIPOS_BPMN = {
@@ -54,6 +58,7 @@ class Token:
     valor: str
     linha: int
     coluna: int
+    terminal: str | None = None
 
     def localizar(self, mensagem: str) -> str:
         return f"linha {self.linha}, coluna {self.coluna}: {mensagem}"
@@ -73,7 +78,7 @@ class Aviso:
         return self.token.localizar(self.mensagem)
 
 
-def tokens(fonte: str, *, recuperar: bool = False):
+def _tokens_recuperacao(fonte: str):
     linha = coluna = 1
     posicao = 0
     while posicao < len(fonte):
@@ -84,8 +89,6 @@ def tokens(fonte: str, *, recuperar: bool = False):
                 "texto não terminado" if caractere == '"' else f"caractere inesperado {caractere!r}"
             )
             token = Token("erro", mensagem, linha, coluna)
-            if not recuperar:
-                raise token.erro(mensagem)
             yield token
             fim = fonte.find("\n", posicao)
             if fim == -1:
@@ -178,9 +181,9 @@ class ResultadoValidacao:
     avisos: list[Aviso]
 
 
-class Parser:
+class _ParserRecuperacao:
     def __init__(self, fonte: str):
-        self.tokens = iter(tokens(fonte, recuperar=True))
+        self.tokens = iter(_tokens_recuperacao(fonte))
         self.atual = next(self.tokens)
         self.seguinte: Token | None = None
         self.erros: list[ErroDSL] = []
@@ -564,3 +567,263 @@ def validar_enlaces(diagrama: Diagrama, avisos: list[Aviso]) -> None:
             locais.add(processo)
             if token not in com_envio:
                 avisos.append(Aviso(token, f"enlace {nome!r} sem envio correspondente"))
+
+
+# O parser abaixo é o único caminho de análise para entradas válidas. O
+# parser descendente acima permanece encapsulado em _ParserRecuperacao para
+# preservar os diagnósticos múltiplos que o projeto já oferecia quando uma
+# entrada inválida contém mais de um erro independente.
+_GRAMATICA = Path(__file__).with_name("gramatica.lark")
+_PARSER_LARK = Lark.open(
+    str(_GRAMATICA), parser="lalr", lexer="contextual", propagate_positions=True,
+)
+_LEXER_LARK = Lark.open(
+    str(_GRAMATICA), parser="lalr", lexer="basic", propagate_positions=True,
+)
+
+
+def _tipo_token(tipo: str, valor: str) -> str:
+    if tipo == "IDENTIFICADOR":
+        return "id"
+    if tipo == "INTEIRO":
+        return "numero"
+    if tipo == "TEXTO":
+        return "texto"
+    if tipo == "ARROW" or valor in "{}:[]=.":
+        return "simbolo"
+    return "id"
+
+
+def _token_lark(token: LarkToken) -> Token:
+    return Token(
+        _tipo_token(token.type, str(token)), str(token),
+        token.line or 1, token.column or 1, token.type,
+    )
+
+
+def tokens(fonte: str, *, recuperar: bool = False):
+    """Expõe os tokens produzidos pelo lexer do Lark.
+
+    ``recuperar=True`` é reservado ao mecanismo legado de diagnóstico; a
+    visualização e o parser principal usam sempre o lexer real do Lark.
+    """
+    if recuperar:
+        yield from _tokens_recuperacao(fonte)
+        return
+    for token in _LEXER_LARK.lex(fonte):
+        yield _token_lark(token)
+    linha = fonte.count("\n") + 1
+    coluna = len(fonte.rsplit("\n", 1)[-1]) + 1
+    yield Token("eof", "", linha, coluna, "EOF")
+
+
+def _texto_lark(token: LarkToken) -> str:
+    convertido = _token_lark(token)
+    try:
+        valor = json.loads(convertido.valor)
+    except json.JSONDecodeError as exc:
+        raise convertido.erro("texto com escape inválido") from exc
+    if any(
+        ord(char) < 32 and char not in "\t\n\r"
+        or 0xD800 <= ord(char) <= 0xDFFF
+        or ord(char) in (0xFFFE, 0xFFFF)
+        for char in valor
+    ):
+        raise convertido.erro("texto contém caractere incompatível com XML")
+    return valor
+
+
+def _inteiro_lark(token: LarkToken) -> int:
+    convertido = _token_lark(token)
+    return ler_inteiro(convertido)
+
+
+class _ArvoreParaAST(Transformer):
+    """Transformer do Lark para os modelos de AST existentes."""
+
+    def start(self, filhos):
+        return filhos[0]
+
+    def arquivo(self, filhos):
+        return list(filhos)
+
+    def declaracao(self, filhos):
+        declaracao = filhos[0]
+        if isinstance(declaracao, Programa):
+            return Diagrama(declaracao.id, declaracao.nome, [declaracao])
+        return declaracao
+
+    def diagrama(self, filhos):
+        identificador = next(f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR")
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        processos = [f for f in filhos if isinstance(f, Programa)]
+        mensagens = [f for f in filhos if isinstance(f, Mensagem)]
+        return Diagrama(_token_lark(identificador), _texto_lark(texto), processos, mensagens)
+
+    def item_diagrama(self, filhos):
+        return filhos[0]
+
+    def mensagem(self, filhos):
+        pontos = [f for f in filhos if isinstance(f, PontaMensagem)]
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        return Mensagem(pontos[0], pontos[1], _texto_lark(texto))
+
+    def ponta(self, filhos):
+        identificadores = [f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"]
+        return PontaMensagem(_token_lark(identificadores[0]),
+                             _token_lark(identificadores[1]) if len(identificadores) > 1 else None)
+
+    def processo(self, filhos):
+        identificador = next(f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR")
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        programa = Programa(_token_lark(identificador), _texto_lark(texto), [], [], [], None)
+        for filho in filhos:
+            if isinstance(filho, Elemento):
+                programa.elementos.append(filho)
+            elif isinstance(filho, list) and filho and isinstance(filho[0], Fluxo):
+                programa.fluxos.extend(filho)
+            elif isinstance(filho, tuple):
+                tipo = filho[0]
+                if tipo == "raia":
+                    programa.raias.append(filho[1:])
+                elif tipo == "dado":
+                    programa.dados.append(filho[1])
+                elif tipo == "associacao":
+                    programa.associacoes.append(filho[1])
+                elif tipo == "parametro":
+                    programa.parametros.append(filho[1:])
+                elif tipo == "layout":
+                    programa.espacamento = filho[1]
+        return programa
+
+    def item(self, filhos):
+        return filhos[0]
+
+    def elemento_tipo(self, filhos):
+        tipo = filhos[0]
+        identificador = _token_lark(filhos[1])
+        nome = _texto_lark(filhos[2])
+        raia = filhos[3] if len(filhos) > 3 else None
+        return Elemento(tipo, identificador, nome, raia)
+
+    def elemento_chamada(self, filhos):
+        identificadores = [f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"]
+        textos = [f for f in filhos if getattr(f, "type", None) == "TEXTO"]
+        raia = next((f for f in filhos if isinstance(f, Token)), None)
+        return Elemento(
+            "chamada", _token_lark(identificadores[0]), _texto_lark(textos[0]),
+            raia, _token_lark(identificadores[1]),
+        )
+
+    def tipo(self, filhos):
+        return str(filhos[0])
+
+    def raia_elemento(self, filhos):
+        return _token_lark(filhos[-1])
+
+    def raia(self, filhos):
+        identificadores = [f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"]
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        return ("raia", _token_lark(identificadores[0]), _texto_lark(texto))
+
+    def dado(self, filhos):
+        identificadores = [f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"]
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        return ("dado", Dado(_token_lark(identificadores[0]), _texto_lark(texto)))
+
+    def referencia(self, filhos):
+        identificadores = [f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"]
+        textos = [f for f in filhos if getattr(f, "type", None) == "TEXTO"]
+        dado = Dado(_token_lark(identificadores[0]), _texto_lark(textos[0]), _token_lark(identificadores[1]))
+        return ("dado", dado)
+
+    def associacao(self, filhos):
+        identificadores = [f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"]
+        return ("associacao", Associacao(_token_lark(identificadores[0]), _token_lark(identificadores[1])))
+
+    def parametro(self, filhos):
+        identificador = next(f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR")
+        numero = next(f for f in filhos if getattr(f, "type", None) == "INTEIRO")
+        return ("parametro", _token_lark(identificador), _inteiro_lark(numero))
+
+    def valor_layout(self, filhos):
+        return _token_lark(filhos[0])
+
+    def layout(self, filhos):
+        return ("layout", filhos[-1])
+
+    def fluxo(self, filhos):
+        origem = _token_lark(next(f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR"))
+        conexoes = [f for f in filhos if isinstance(f, tuple) and f and f[0] == "conexao"]
+        fluxos = []
+        anterior = origem
+        for _, destino, rotulo, condicao in conexoes:
+            fluxos.append(Fluxo(anterior, destino, rotulo, condicao))
+            anterior = destino
+        return fluxos
+
+    def conexao(self, filhos):
+        identificador = next(f for f in filhos if getattr(f, "type", None) == "IDENTIFICADOR")
+        rotulo, condicao = (filhos[-1] if len(filhos) > 1 else ("", None))
+        return ("conexao", _token_lark(identificador), rotulo, condicao)
+
+    def rotulo_texto_condicao(self, filhos):
+        textos = [f for f in filhos if getattr(f, "type", None) == "TEXTO"]
+        return (_texto_lark(textos[0]), _texto_lark(textos[1]))
+
+    def rotulo_texto(self, filhos):
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        return (_texto_lark(texto), None)
+
+    def rotulo_condicao(self, filhos):
+        texto = next(f for f in filhos if getattr(f, "type", None) == "TEXTO")
+        return ("", _texto_lark(texto))
+
+
+def _erro_lark(exc: UnexpectedInput) -> ErroDSL:
+    linha = getattr(exc, "line", None) or 1
+    coluna = getattr(exc, "column", None) or 1
+    if isinstance(exc, UnexpectedCharacters):
+        caractere = getattr(exc, "char", "")
+        mensagem = "texto não terminado" if caractere == '"' else f"caractere inesperado {caractere!r}"
+    elif isinstance(exc, UnexpectedToken):
+        esperado = "identificador" if getattr(exc.token, "type", "") == "RBRACE" else "uma construção válida"
+        mensagem = f"esperado {esperado}"
+    else:
+        mensagem = "entrada inválida"
+    return ErroDSL(f"linha {linha}, coluna {coluna}: {mensagem}")
+
+
+def _parsear_lark(fonte: str):
+    arvore = _PARSER_LARK.parse(fonte)
+    return arvore, _ArvoreParaAST().transform(arvore)
+
+
+class Parser:
+    """Fachada compatível cujo caminho principal é o parser LALR do Lark."""
+
+    def __init__(self, fonte: str):
+        self.fonte = fonte
+        self.arvore = None
+
+    def arquivo(self) -> list[Diagrama]:
+        try:
+            self.arvore, diagramas = _parsear_lark(self.fonte)
+            if not diagramas:
+                raise ErroDSL("linha 1, coluna 1: esperado um processo ou diagrama")
+            return diagramas
+        except UnexpectedInput as exc:
+            # Recuperação somente para manter múltiplos diagnósticos legados;
+            # nenhum programa aceito segue por este caminho.
+            try:
+                return _ParserRecuperacao(self.fonte).arquivo()
+            except ErrosDSL:
+                raise
+            except ErroDSL:
+                raise _erro_lark(exc)
+
+
+def arvore_sintatica(fonte: str):
+    """Retorna a árvore concreta criada pelo parser do Lark e a AST."""
+    arvore, ast = _parsear_lark(fonte)
+    return arvore, ast

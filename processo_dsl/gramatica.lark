@@ -1,0 +1,76 @@
+// Gramática formal da DSL de processos.
+// O parser principal usa LALR com lexer contextual. Assim, "paralelo"
+// pode ser um tipo de gateway ou um identificador no início de um fluxo.
+
+start: arquivo
+
+arquivo: declaracao*
+declaracao: diagrama | processo
+
+diagrama: DIAGRAMA IDENTIFICADOR TEXTO "{" item_diagrama* "}"
+item_diagrama: mensagem | processo
+
+mensagem: MENSAGEM ponta ARROW ponta TEXTO
+ponta: IDENTIFICADOR ("." IDENTIFICADOR)?
+
+processo: PROCESSO IDENTIFICADOR TEXTO "{" item* "}"
+item: elemento | raia | dado | referencia | associacao | parametro | layout | fluxo
+
+elemento: CHAMADA IDENTIFICADOR TEXTO CHAMA IDENTIFICADOR raia_elemento? -> elemento_chamada
+         | tipo IDENTIFICADOR TEXTO raia_elemento? -> elemento_tipo
+raia_elemento: EM IDENTIFICADOR
+
+tipo: INICIO | TAREFA | ATIVIDADE | EXCLUSIVO | PARALELO | FIM
+    | MANUAL | ENVIO | RECEPCAO | ENLACE_ENVIO | ENLACE_RECEPCAO
+    | MENSAGEM_RECEPCAO
+
+raia: RAIA IDENTIFICADOR TEXTO
+dado: DADO IDENTIFICADOR TEXTO
+referencia: REFERENCIA IDENTIFICADOR TEXTO DE IDENTIFICADOR
+associacao: ASSOCIAR IDENTIFICADOR ARROW IDENTIFICADOR
+parametro: PARAMETRO IDENTIFICADOR ":" TIPO_INTEIRO "=" INTEIRO
+layout: LAYOUT ESPACAMENTO "=" valor_layout
+valor_layout: INTEIRO | IDENTIFICADOR
+
+fluxo: IDENTIFICADOR ARROW conexao (ARROW conexao)*
+conexao: IDENTIFICADOR rotulo?
+rotulo: "[" TEXTO CONDICAO TEXTO "]" -> rotulo_texto_condicao
+      | "[" TEXTO "]" -> rotulo_texto
+      | "[" CONDICAO TEXTO "]" -> rotulo_condicao
+
+DIAGRAMA: "diagrama"
+PROCESSO: "processo"
+MENSAGEM: "mensagem"
+RAIA: "raia"
+EM: "em"
+CHAMADA: "chamada"
+CHAMA: "chama"
+CONDICAO: "condicao"
+DADO: "dado"
+REFERENCIA: "referencia"
+DE: "de"
+ASSOCIAR: "associar"
+PARAMETRO: "parametro"
+TIPO_INTEIRO: "inteiro"
+LAYOUT: "layout"
+ESPACAMENTO: "espacamento"
+INICIO: "inicio"
+TAREFA: "tarefa"
+ATIVIDADE: "atividade"
+EXCLUSIVO: "exclusivo"
+PARALELO: "paralelo"
+FIM: "fim"
+MANUAL: "manual"
+ENVIO: "envio"
+RECEPCAO: "recepcao"
+ENLACE_ENVIO: "enlace_envio"
+ENLACE_RECEPCAO: "enlace_recepcao"
+MENSAGEM_RECEPCAO: "mensagem_recepcao"
+ARROW: "->"
+IDENTIFICADOR: /[A-Za-z_][A-Za-z_0-9]*/
+INTEIRO: /-?[0-9]+/
+TEXTO: /"(?:[^"\\\n\r]|\\[^\n\r])*"/
+
+%import common.WS
+%ignore WS
+%ignore /#[^\n]*/
