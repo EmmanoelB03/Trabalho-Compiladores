@@ -1,5 +1,7 @@
 """Traduz o subconjunto BPMN aceito para texto da linguagem intermediária."""
 
+from __future__ import annotations
+
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -8,7 +10,10 @@ from pathlib import Path
 import re
 from uuid import UUID
 import warnings
-from xml.etree import ElementTree as ET
+try:
+    from defusedxml import ElementTree as ET
+except ImportError:  # permite usar o importador legado antes da instalação local
+    from xml.etree import ElementTree as ET
 
 from .linguagem import (
     ESPACAMENTO_PADRAO, ErroDSL, IDENTIFICADOR, PALAVRAS_RESERVADAS, TIPOS_BPMN,
