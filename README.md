@@ -1,9 +1,9 @@
 # Processo DSL — compilador de processos de negócio
 
-Projeto acadêmico da disciplina de Compiladores. A **Processo DSL** é uma
-linguagem textual específica para descrever processos de negócio, validar sua
-topologia e gerar pacotes `.bpm` compatíveis com o gerador Bizagi do projeto.
-Também é possível importar um subconjunto de BPMN 2.0 para a DSL.
+Projeto acadêmico da disciplina de Compiladores. O projeto implementa a
+**Processo DSL**, uma linguagem textual específica para descrever processos de
+negócio, validar sua topologia e gerar pacotes `.bpm` pelo backend Bizagi do
+projeto. Também é possível importar um subconjunto de BPMN 2.0 para a DSL.
 
 ```text
 BPMN → importador → DSL (.proc) → Lark → AST → semântica → modelo Bizagi → .bpm
@@ -13,11 +13,11 @@ BPMN → importador → DSL (.proc) → Lark → AST → semântica → modelo B
 
 | Integrante |
 | --- |
+| Gabriel Lins Alves do Nascimento |
+| João Ricardo Lopes da Silva |
+| José Lúcio Oliveira da Silva Júnior |
+| Leticia Rodrigues Quirino |
 | Emmanoel Barbosa |
-| Gabriel Lins |
-| João Ricardo |
-| José Lúcio |
-| Leticia Rodrigues |
 
 ## Motivação
 
@@ -29,8 +29,11 @@ edição manual de XML.
 
 ## Descrição informal
 
-Um programa contém um ou mais `processo` ou `diagrama`. Um processo declara
-elementos BPMN, como `inicio`, `tarefa`, `exclusivo`, `paralelo` e `fim`, e os
+Uma fonte contém declarações de `processo` e `diagrama`. Um diagrama agrupa
+processos e pode declarar mensagens entre pools. Um processo declara elementos
+BPMN, como `inicio`, `tarefa`, `atividade`, `exclusivo`, `paralelo`, `manual`,
+`envio`, `recepcao`, `enlace_envio`, `enlace_recepcao`, `mensagem_recepcao`,
+`chamada` e `fim`, e os
 conecta com `->`. A linguagem também suporta raias, objetos de dados,
 associações, parâmetros de layout, chamadas entre processos, eventos de
 enlace e mensagens entre pools.
@@ -71,6 +74,9 @@ elemento      ::= tipo IDENTIFICADOR TEXTO ["em" IDENTIFICADOR]
 fluxo         ::= IDENTIFICADOR "->" conexao ("->" conexao)*;
 conexao       ::= IDENTIFICADOR ["[" TEXTO ["condicao" TEXTO] "]"];
 ```
+
+Embora a produção `arquivo` permita uma lista vazia na gramática, a fachada
+`Parser` rejeita uma fonte vazia e exige pelo menos um processo ou diagrama.
 
 As regras semânticas são implementadas em `validar`: identificadores e
 parâmetros duplicados, referências inexistentes, raias inválidas, fluxos
@@ -148,7 +154,7 @@ python3 -m processo_dsl converter exemplos/solicitacao.bpmn solicitacao.bpm \
 ## Guia de utilização
 
 Na interface web, carregue um exemplo ou escreva um programa no editor. O
-botão **Importar BPMN** aceita um ou mais arquivos `.bpmn`, mantendo-os em um
+botão **Importar BPMN** aceita de um a dez arquivos `.bpmn`, mantendo-os em um
 diretório temporário isolado para que atividades de chamada possam procurar
 arquivos complementares. Depois de editar a DSL:
 
@@ -160,9 +166,9 @@ arquivos complementares. Depois de editar a DSL:
 - A aba **Saída** mostra a prévia SVG produzida a partir da AST validada.
 
 A prévia é uma representação acadêmica do grafo, não um editor BPMN nem o
-próprio Bizagi. Ela mostra eventos, tarefas, gateways e fluxos; recursos
-visuais avançados de layout, raias detalhadas e todos os metadados BPMN podem
-não aparecer nela.
+próprio Bizagi. Ela renderiza os nós e fluxos derivados da AST validada, mas a
+distinção visual entre todos os tipos BPMN, o layout avançado, as raias
+detalhadas e todos os metadados BPMN pode não aparecer nela.
 
 ## Exemplos
 
@@ -187,10 +193,12 @@ python3 -m processo_dsl analisar exemplos/solicitacao.proc --ast
 
 ## Tratamento de erros
 
-Erros léxicos, sintáticos e semânticos são diferenciados e informam linha e
-coluna. Por exemplo, `invalido-lexico.proc` contém `@`; um erro sintático
-ocorre quando uma declaração não possui seus campos obrigatórios; e um erro
-semântico ocorre quando `i -> ausente` referencia um elemento inexistente.
+Na interface web, erros léxicos, sintáticos e semânticos são diferenciados e
+informam linha e coluna. Na CLI, as mensagens de erro são enviadas para
+`stderr` e também informam linha e coluna. Por exemplo,
+`invalido-lexico.proc` contém `@`; um erro sintático ocorre quando uma
+declaração não possui seus campos obrigatórios; e um erro semântico ocorre
+quando `i -> ausente` referencia um elemento inexistente.
 Avisos, como processo sem evento de início, não bloqueiam a compilação quando
 a regra original permite continuar. Se a validação falhar, o gerador não
 substitui um `.bpm` válido existente.
