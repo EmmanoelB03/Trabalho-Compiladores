@@ -51,19 +51,6 @@ async function jsonFetch(url, opcoes = {}) {
   return corpo;
 }
 
-function parametros() {
-  const resultado = {};
-  const texto = $('parametros').value.trim();
-  if (!texto) return resultado;
-  for (const parte of texto.split(/[;,\n]/)) {
-    if (!parte.trim()) continue;
-    const [nome, valor] = parte.split('=', 2);
-    if (!nome || valor === undefined || !/^-?\d+$/.test(valor.trim())) throw new Error(`Parâmetro inválido: ${parte}`);
-    resultado[nome.trim()] = Number(valor.trim());
-  }
-  return resultado;
-}
-
 function renderTokens(lista) {
   if (!lista || !lista.length) {
     $('tokens').innerHTML = '<div class="empty-inline">Nenhum token produzido.</div>';
@@ -212,7 +199,7 @@ function render(analise, saida = null) {
 async function analisar(compilarAgora = false) {
   try {
     mostrarStatus(compilarAgora ? 'Compilando…' : 'Analisando…');
-    const corpo = {fonte: fonte.value, parametros: parametros()};
+    const corpo = {fonte: fonte.value};
     const dados = await jsonFetch(compilarAgora ? '/api/compilar' : '/api/analisar', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)});
     const analise = dados.analise || dados;
     render(analise, dados.saida || null);

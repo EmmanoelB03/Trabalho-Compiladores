@@ -39,14 +39,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .app-shell { display: grid; grid-template-rows: auto minmax(340px, 50vh) minmax(200px, 1fr); gap: 10px; width: 100%; max-width: 1600px; min-height: calc(100vh - 78px); margin: 0 auto; padding: 10px 16px 12px; }
 .toolbar { display: flex; align-items: end; gap: 7px; min-height: 38px; padding: 5px 0; }
 .toolbar-group { display: flex; align-items: end; gap: 5px; }
-.toolbar-group label, .parameter-field { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.toolbar-group label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
 .examples-group { align-items: end; }
 .examples-group label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .toolbar-divider { width: 1px; height: 25px; margin: 0 4px 2px 3px; background: var(--border); }
 .toolbar-spacer { flex: 1; }
-.toolbar input, .toolbar select { height: 30px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.toolbar select { height: 30px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .toolbar select { min-width: 150px; }
-.parameter-field input { width: 145px; font-family: var(--mono); font-size: 12px; text-transform: none; }
 .compile-button { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
 .compile-button:hover { border-color: #244a62; background: #244a62; color: #fff; }
 .import-button { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
@@ -121,7 +120,6 @@ td code { font-family: var(--mono); }
   .app-shell { grid-template-rows: auto minmax(410px, 55vh) minmax(220px, 1fr); padding-right: 10px; padding-left: 10px; }
   .toolbar { flex-wrap: wrap; }
   .toolbar-spacer { display: none; }
-  .parameter-field { margin-left: auto; }
 }
 @media (max-width: 700px) {
   .appbar { padding: 0 12px; }
@@ -130,6 +128,5 @@ td code { font-family: var(--mono); }
   .workbench { grid-template-columns: 1fr; grid-template-rows: minmax(300px, 1fr) minmax(260px, 1fr); }
   .editor-pane { border-right: 0; border-bottom: 1px solid var(--border); }
   .toolbar-divider { display: none; }
-  .parameter-field { margin-left: 0; }
   .statusbar { padding: 0 10px; }
 }
