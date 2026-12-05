@@ -163,17 +163,21 @@ arquivos complementares. Depois de editar a DSL:
   resultados reais dessas etapas.
 - **Compilar .bpm** usa o gerador Bizagi existente e disponibiliza o download.
 - `Ctrl+S` baixa a fonte atual como `processo.proc`.
-- A aba **Saída** mostra a prévia SVG produzida a partir da AST validada.
+- A **Prévia do processo** organiza as etapas em colunas seguindo o fluxo e
+  ajusta o zoom ao espaço disponível. Use **Expandir** para inspecionar diagramas
+  maiores. A aba **Saída** oferece o download após a compilação.
 
-A prévia é uma representação acadêmica do grafo, não um editor BPMN nem o
-próprio Bizagi. Ela renderiza os nós e fluxos derivados da AST validada, mas a
-distinção visual entre todos os tipos BPMN, o layout avançado, as raias
-detalhadas e todos os metadados BPMN pode não aparecer nela.
+A prévia mostra os nós e fluxos de sequência da AST validada. O arquivo `.bpm`
+inclui metadados adicionais, como raias, associações de dados e mensagens entre
+pools.
 
 ## Exemplos
 
 | Arquivo | Finalidade |
 | --- | --- |
+| [`compras.proc`](exemplos/compras.proc) | aprovação condicional e ramos paralelos de durações diferentes |
+| [`incidentes.proc`](exemplos/incidentes.proc) | triagem por prioridade e retorno ao diagnóstico |
+| [`admissao.proc`](exemplos/admissao.proc) | chamada entre dois processos e provisionamento em paralelo |
 | [`solicitacao.proc`](exemplos/solicitacao.proc) | decisão condicional e parâmetro de layout |
 | [`sequencial.proc`](exemplos/sequencial.proc) | processo sequencial mínimo |
 | [`paralelo.proc`](exemplos/paralelo.proc) | gateway paralelo |

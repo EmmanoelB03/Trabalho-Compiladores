@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 const fonte = $('fonte');
 let ultimoPreview = null;
 let escalaPreview = 1;
+let zoomAutomatico = true;
 
 function escapeHtml(valor) {
   return String(valor ?? '').replace(/[&<>"']/g, (caractere) => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[caractere]));
@@ -95,43 +96,96 @@ function renderSemantica(analise) {
   $('semantica').innerHTML = html;
 }
 
+function escalaAjustada() {
+  const area = $('preview');
+  return Math.min(1, Math.max(1, area.offsetWidth - 24) / ultimoPreview.width,
+    Math.max(1, area.offsetHeight - 24) / ultimoPreview.height);
+}
+
 function aplicarZoom() {
   const svg = $('processo-svg');
+  if (!svg) return;
+  const ajustada = escalaAjustada();
+  if (zoomAutomatico) escalaPreview = ajustada;
+  svg.style.width = `${ultimoPreview.width * escalaPreview}px`;
+  svg.style.height = `${ultimoPreview.height * escalaPreview}px`;
   $('zoomValor').textContent = `${Math.round(escalaPreview * 100)}%`;
-  if (svg) {
-    svg.style.width = `${ultimoPreview.width * escalaPreview}px`;
-    svg.style.height = `${ultimoPreview.height * escalaPreview}px`;
+  $('zoomMenos').disabled = escalaPreview <= Math.min(.4, ajustada);
+  $('zoomMais').disabled = escalaPreview >= 2;
+}
+
+function mudarZoom(fator) {
+  zoomAutomatico = false;
+  const minimo = Math.min(.4, escalaAjustada());
+  escalaPreview = Math.min(2, Math.max(minimo, escalaPreview * fator));
+  aplicarZoom();
+}
+
+function caixaTexto(classe, x, y, largura, altura, texto) {
+  return `<foreignObject x="${x}" y="${y}" width="${largura}" height="${altura}"><div class="diagram-label-box"><span class="${classe}">${escapeHtml(texto)}</span></div></foreignObject>`;
+}
+
+function desenharNo(no) {
+  const {x, y, largura, altura, tipo, nome} = no;
+  const cx = x + largura / 2, cy = y + altura / 2;
+  const gateway = ['exclusivo', 'paralelo'].includes(tipo);
+  const evento = ['inicio', 'fim', 'enlace_envio', 'enlace_recepcao', 'mensagem_recepcao'].includes(tipo);
+  const simbolos = {exclusivo: '×', paralelo: '+', enlace_envio: '→', enlace_recepcao: '→', mensagem_recepcao: '✉'};
+  let forma;
+  if (gateway) {
+    forma = `<polygon points="${cx},${y} ${x + largura},${cy} ${cx},${y + altura} ${x},${cy}" class="gateway"/>`;
+  } else if (evento) {
+    const classe = tipo === 'fim' ? 'event end-event' : 'event';
+    forma = `<circle cx="${cx}" cy="${cy}" r="${largura / 2}" class="${classe}"/>`;
+  } else {
+    forma = `<rect x="${x}" y="${y}" width="${largura}" height="${altura}" rx="6" class="activity"/>`;
   }
+  const simbolo = simbolos[tipo] || '';
+  const icone = simbolo ? `<text x="${cx}" y="${cy}" class="diagram-symbol" aria-hidden="true">${simbolo}</text>` : '';
+  let legenda = '';
+  if (nome.trim()) {
+    legenda = gateway || evento
+      ? caixaTexto('node-label outside-label', cx - 64, y + altura + 5, 128, 45, nome)
+      : caixaTexto('node-label', x + 8, y + 4, largura - 16, altura - 8, nome);
+  }
+  return `<g><title>${escapeHtml(nome || tipo)}</title>${forma}${icone}${legenda}</g>`;
 }
 
 function renderPreview(preview) {
   const area = $('preview');
-  ultimoPreview = preview;
-  if (!preview) {
-    area.innerHTML = '<div class="empty-state"><span class="empty-mark" aria-hidden="true">◇</span><p>Nenhum processo analisado</p><span>Execute a análise para visualizar o grafo.</span></div>';
+  ultimoPreview = preview?.nodes.length ? preview : null;
+  zoomAutomatico = true;
+  for (const id of ['zoomMenos', 'zoomMais', 'ajustarPreview', 'expandirPreview']) {
+    $(id).disabled = !ultimoPreview;
+  }
+  if (!ultimoPreview) {
+    $('zoomValor').textContent = '—';
+    area.innerHTML = preview
+      ? '<div class="empty-state"><p>Nenhuma etapa de fluxo no modelo.</p></div>'
+      : '<div class="empty-state"><p>Nenhum processo analisado</p><span>Execute a análise para visualizar o grafo.</span></div>';
     return;
   }
-  const porId = Object.fromEntries(preview.nodes.map((no) => [no.id, no]));
-  const linhas = preview.edges.map((aresta) => {
-    const origem = porId[aresta.origem], destino = porId[aresta.destino];
-    if (!origem || !destino) return '';
-    const x1 = origem.x + origem.largura, y1 = origem.y + origem.altura / 2;
-    const x2 = destino.x, y2 = destino.y + destino.altura / 2;
-    const rotulo = aresta.rotulo || aresta.condicao || '';
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#71808c" marker-end="url(#seta)"/><text x="${(x1+x2)/2}" y="${(y1+y2)/2-5}" class="edge-label">${escapeHtml(rotulo)}</text>`;
+
+  const grupos = preview.groups.map(({nome, y, height}) =>
+    `<g><title>${escapeHtml(nome)}</title><rect class="diagram-group" x="1" y="${y + 1}" width="${preview.width - 2}" height="${height - 2}" rx="8"/>${caixaTexto('diagram-group-title', 16, y + 9, preview.width - 32, 22, nome)}</g>`
+  ).join('');
+  const linhas = preview.edges.map(({pontos, retorno, rotulo, condicao}) => {
+    const classe = retorno ? 'diagram-edge return-edge' : 'diagram-edge';
+    const rota = pontos.map(([x, y]) => `${x},${y}`).join(' ');
+    return `<polyline class="${classe}" points="${rota}" marker-end="url(#seta)"><title>${escapeHtml([rotulo, condicao].filter(Boolean).join(' · '))}</title></polyline>`;
   }).join('');
-  const nos = preview.nodes.map((no) => {
-    const gateway = ['exclusivo', 'paralelo'].includes(no.tipo);
-    const evento = ['inicio', 'fim'].includes(no.tipo);
-    const forma = gateway
-      ? `<polygon points="${no.x+no.largura/2},${no.y} ${no.x+no.largura},${no.y+no.altura/2} ${no.x+no.largura/2},${no.y+no.altura} ${no.x},${no.y+no.altura/2}" class="gateway"/>`
-      : evento
-        ? `<ellipse cx="${no.x+no.largura/2}" cy="${no.y+no.altura/2}" rx="${no.largura/2}" ry="${no.altura/2}" class="event"/>`
-        : `<rect x="${no.x}" y="${no.y}" width="${no.largura}" height="${no.altura}" rx="3" class="activity"/>`;
-    return `<g><title>${escapeHtml(no.processo)} — ${escapeHtml(no.nome)}</title>${forma}<text x="${no.x+no.largura/2}" y="${no.y+no.altura/2+4}" text-anchor="middle" class="node-label">${escapeHtml(no.nome)}</text></g>`;
+  const rotulos = preview.edges.map(({rotulo, condicao, rotulo_posicao: posicao}) => {
+    if (!posicao) return '';
+    const [x, y, largura] = posicao;
+    return `<g><title>${escapeHtml([rotulo, condicao].filter(Boolean).join(' · '))}</title>${caixaTexto('edge-label', x, y, largura, 18, rotulo || condicao)}</g>`;
   }).join('');
-  area.innerHTML = `<svg id="processo-svg" viewBox="0 0 ${preview.width} ${preview.height}" width="${preview.width}" height="${preview.height}" role="img" aria-label="Prévia do processo"><defs><marker id="seta" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#71808c"/></marker></defs><style>.activity{fill:#edf3f6;stroke:#315c78}.event{fill:#eef6f0;stroke:#357a50}.gateway{fill:#f8f1e4;stroke:#a87825}.node-label{font:12px system-ui;fill:#262626}.edge-label{font:11px system-ui;fill:#737373}</style>${linhas}${nos}</svg>`;
+  const nos = preview.nodes.map(desenharNo).join('');
+  area.innerHTML = `<svg id="processo-svg" viewBox="0 0 ${preview.width} ${preview.height}" width="${preview.width}" height="${preview.height}" role="img" aria-label="Diagrama de fluxo do processo">
+    <defs><marker id="seta" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 z" fill="#607986"/></marker></defs>
+    ${grupos}${linhas}${nos}${rotulos}
+  </svg>`;
   aplicarZoom();
+  area.scrollTo(0, 0);
 }
 
 function renderSaida(saida) {
@@ -221,8 +275,35 @@ $('bpmn').onchange = async (evento) => {
     fonte.value = dados.fonte || ''; $('arquivoAtual').textContent = 'BPMN importado'; atualizarLinhas(); atualizarPosicao(); render(dados); mostrarStatus('BPMN importado');
   } catch (erro) { mostrarStatus(erro.message, 'error'); }
 };
-$('zoomMenos').onclick = () => { escalaPreview = Math.max(.6, escalaPreview - .1); aplicarZoom(); };
-$('zoomMais').onclick = () => { escalaPreview = Math.min(1.6, escalaPreview + .1); aplicarZoom(); };
+$('zoomMenos').onclick = () => mudarZoom(1 / 1.25);
+$('zoomMais').onclick = () => mudarZoom(1.25);
+$('ajustarPreview').onclick = () => {
+  zoomAutomatico = true;
+  aplicarZoom();
+  $('preview').scrollTo(0, 0);
+};
+new ResizeObserver(aplicarZoom).observe($('preview'));
+
+const dialogoPreview = $('previewDialog');
+const painelPreview = $('previewPane');
+const botaoExpandir = $('expandirPreview');
+const localPreview = document.createComment('Posição da prévia na área de trabalho');
+botaoExpandir.onclick = () => {
+  if (dialogoPreview.open) {
+    dialogoPreview.close();
+    return;
+  }
+  painelPreview.replaceWith(localPreview);
+  dialogoPreview.append(painelPreview);
+  dialogoPreview.showModal();
+  botaoExpandir.textContent = 'Fechar';
+  botaoExpandir.focus();
+};
+dialogoPreview.addEventListener('close', () => {
+  localPreview.replaceWith(painelPreview);
+  botaoExpandir.textContent = 'Expandir';
+  botaoExpandir.focus();
+});
 document.querySelectorAll('.tab').forEach((tab) => { tab.onclick = () => selecionarAba(tab.dataset.tab); });
 fonte.addEventListener('input', atualizarLinhas);
 fonte.addEventListener('click', atualizarPosicao);

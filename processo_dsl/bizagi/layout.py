@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from typing import Dict, List, Tuple
 
+from ..topologia import colunas_topologicas
 from .models import Pool, Lane, Activity, DataObject, MessageFlow, Point
 
 
@@ -95,7 +96,9 @@ class AutoLayout:
                 outgoing[t.from_id].append(t.to_id)
                 in_deg[t.to_id] += 1
 
-        columns, retornos = self._topo_columns(all_acts, outgoing, in_deg)
+        inicios = [aid for aid, ato in all_acts.items() if ato.activity_type == "startEvent"]
+        raizes = [aid for aid in all_acts if in_deg[aid] == 0]
+        columns, retornos = colunas_topologicas(outgoing, (*inicios, *raizes))
         dados_por_raia = self._dados_por_raia(pool)
 
         lane_y_offset = 0
@@ -197,47 +200,6 @@ class AutoLayout:
                 act.x = cx
                 act.y = cy
                 lane.width = max(lane.width, int(act.x - pool.x + act.width + self.MARGIN_X))
-
-    @staticmethod
-    def _topo_columns(
-        all_acts: Dict[str, Activity],
-        outgoing: Dict[str, List[str]],
-        in_deg: Dict[str, int],
-    ) -> tuple[dict[str, int], set[tuple[str, str]]]:
-        inicios = [chave for chave, ato in all_acts.items() if ato.activity_type == "startEvent"]
-        raizes = [chave for chave in all_acts if in_deg[chave] == 0]
-        visitados = set()
-        ativos = set()
-        ordem = []
-        retornos = set()
-
-        # Uma aresta para um ancestral da busca fecha um ciclo.
-        for raiz in (*inicios, *raizes, *all_acts):
-            if raiz in visitados:
-                continue
-            visitados.add(raiz)
-            ativos.add(raiz)
-            pilha = [(raiz, iter(outgoing[raiz]))]
-            while pilha:
-                origem, destinos = pilha[-1]
-                destino = next(destinos, None)
-                if destino is None:
-                    ordem.append(origem)
-                    ativos.remove(origem)
-                    pilha.pop()
-                elif destino in ativos:
-                    retornos.add((origem, destino))
-                elif destino not in visitados:
-                    visitados.add(destino)
-                    ativos.add(destino)
-                    pilha.append((destino, iter(outgoing[destino])))
-
-        columns = dict.fromkeys(all_acts, 0)
-        for origem in reversed(ordem):
-            for destino in outgoing[origem]:
-                if (origem, destino) not in retornos:
-                    columns[destino] = max(columns[destino], columns[origem] + 1)
-        return columns, retornos
 
     def _gen_waypoints(self, pool: Pool, retornos: set[tuple[str, str]]) -> None:
         fundo = pool.y + pool.height

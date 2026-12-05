@@ -1,0 +1,32 @@
+# A admissão chama um processo separado para preparar os acessos.
+diagrama integracao "Integração de profissionais" {
+    processo admissao "Admissão de novo profissional" {
+        inicio aceite "Proposta aceita"
+        tarefa documentos "Receber documentos admissionais"
+        exclusivo validar "Documentos completos?"
+        envio solicitar "Solicitar documentos pendentes"
+        fim pendente "Aguardando documentos"
+        chamada preparar "Preparar acessos de trabalho" chama acessos
+        tarefa orientar "Agendar orientação de boas-vindas"
+        fim admitido "Admissão concluída"
+
+        aceite -> documentos -> validar
+        validar -> preparar ["Completos"] -> orientar -> admitido
+        validar -> solicitar ["Pendentes"] -> pendente
+    }
+
+    processo acessos "Provisionamento de acessos" {
+        inicio solicitacao "Solicitação de acesso recebida"
+        paralelo distribuir "Provisionar em paralelo"
+        tarefa criar_conta "Criar conta institucional"
+        tarefa definir_permissoes "Configurar permissões conforme o cargo"
+        tarefa emitir_cracha "Emitir crachá de identificação"
+        paralelo reunir "Conferir acessos e identificação"
+        fim pronto "Acessos disponíveis"
+
+        solicitacao -> distribuir
+        distribuir -> criar_conta -> definir_permissoes -> reunir
+        distribuir -> emitir_cracha -> reunir
+        reunir -> pronto
+    }
+}

@@ -23,6 +23,7 @@ from ..linguagem import (
     tokens,
     validar,
 )
+from .preview import gerar_preview
 
 RAIZ = Path(__file__).resolve().parents[2]
 EXEMPLOS = RAIZ / "exemplos"
@@ -74,41 +75,6 @@ def _avisos_json(avisos):
     ]
 
 
-def _preview(diagramas):
-    """Gera dados SVG simples a partir da AST validada, sem inventar etapas."""
-    nodes = []
-    edges = []
-    por_id = {}
-    for diagrama in diagramas:
-        for processo in diagrama.processos:
-            for indice, elemento in enumerate(processo.elementos):
-                node_id = f"{processo.id.valor}:{elemento.id.valor}"
-                node = {
-                    "id": node_id,
-                    "processo": processo.nome,
-                    "elemento": elemento.id.valor,
-                    "nome": elemento.nome,
-                    "tipo": elemento.tipo,
-                    "x": 70 + (indice % 4) * 220,
-                    "y": 70 + (indice // 4) * 100,
-                    "largura": 170 if elemento.tipo not in {"inicio", "fim"} else 70,
-                    "altura": 48 if elemento.tipo not in {"inicio", "fim"} else 70,
-                }
-                nodes.append(node)
-                por_id[node_id] = node
-            for fluxo in processo.fluxos:
-                origem = por_id.get(f"{processo.id.valor}:{fluxo.origem.valor}")
-                destino = por_id.get(f"{processo.id.valor}:{fluxo.destino.valor}")
-                if origem and destino:
-                    edges.append({
-                        "origem": origem["id"], "destino": destino["id"],
-                        "rotulo": fluxo.rotulo, "condicao": fluxo.condicao,
-                    })
-    largura = max([node["x"] + node["largura"] + 40 for node in nodes] or [640])
-    altura = max([node["y"] + node["altura"] + 40 for node in nodes] or [260])
-    return {"nodes": nodes, "edges": edges, "width": largura, "height": altura}
-
-
 def analisar_fonte(fonte: str, parametros: dict[str, int] | None = None) -> dict[str, Any]:
     parametros = parametros or {}
     resultado: dict[str, Any] = {
@@ -140,7 +106,7 @@ def analisar_fonte(fonte: str, parametros: dict[str, int] | None = None) -> dict
                 for diagrama in diagramas for processo in diagrama.processos
             },
         }
-        resultado["preview"] = _preview(diagramas)
+        resultado["preview"] = gerar_preview(diagramas, validacao.espacamentos)
     except Exception as exc:
         resultado["diagnosticos"].extend({"tipo": "semântico", "mensagem": msg} for msg in _erro_textos(exc))
         resultado["semantica"]["status"] = "inválida"

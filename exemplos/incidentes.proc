@@ -1,0 +1,24 @@
+# Se o serviço continuar indisponível, o diagnóstico é retomado.
+processo incidentes "Atendimento de incidente de TI" {
+    inicio alerta "Alerta de indisponibilidade"
+    tarefa classificar "Classificar impacto do incidente"
+    exclusivo prioridade "Serviço crítico?"
+    tarefa acionar "Acionar equipe de plantão"
+    tarefa agendar "Atribuir chamado à fila de suporte"
+    exclusivo encaminhar "Reunir encaminhamentos"
+
+    tarefa diagnosticar "Identificar causa da falha"
+    tarefa corrigir "Aplicar correção e testar o serviço"
+    exclusivo verificar "Serviço restabelecido?"
+    tarefa coletar "Coletar novos registros da falha"
+    tarefa documentar "Registrar causa, correção e tempo de resposta"
+    fim resolvido "Incidente resolvido"
+
+    alerta -> classificar -> prioridade
+    prioridade -> acionar ["Crítico"] -> encaminhar
+    prioridade -> agendar ["Sem urgência"] -> encaminhar
+    encaminhar -> diagnosticar -> corrigir -> verificar
+    verificar -> documentar ["Restabelecido"] -> resolvido
+    verificar -> coletar ["Ainda indisponível"]
+    coletar -> diagnosticar ["Repetir diagnóstico"]
+}

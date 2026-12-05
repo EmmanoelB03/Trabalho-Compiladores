@@ -1,0 +1,26 @@
+# Cotação e reserva orçamentária correm em paralelo.
+processo compras "Compra de materiais para o laboratório" {
+    inicio pedido "Pedido de compra recebido"
+    tarefa conferir "Conferir especificação dos materiais"
+    exclusivo autorizar "Pedido autorizado?"
+    tarefa comunicar "Comunicar motivo da recusa"
+    fim recusado "Pedido recusado"
+
+    paralelo distribuir "Iniciar cotação e reserva"
+    tarefa cotar "Solicitar propostas a três fornecedores"
+    tarefa comparar "Comparar prazo, preço e garantia"
+    tarefa reservar "Reservar saldo no orçamento"
+    paralelo reunir "Reunir proposta e reserva"
+
+    tarefa emitir "Emitir ordem de compra"
+    envio enviar "Enviar ordem ao fornecedor"
+    fim confirmado "Compra encaminhada"
+
+    pedido -> conferir -> autorizar
+    autorizar -> comunicar ["Recusado" condicao "pedido_fora_da_politica"] -> recusado
+    autorizar -> distribuir ["Aprovado" condicao "pedido_autorizado"]
+
+    distribuir -> cotar -> comparar -> reunir
+    distribuir -> reservar -> reunir
+    reunir -> emitir -> enviar -> confirmado
+}

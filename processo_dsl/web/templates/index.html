@@ -52,30 +52,30 @@
         </div>
         <div class="editor-wrap">
           <pre id="linhas" aria-hidden="true">1</pre>
-          <textarea id="fonte" spellcheck="false" aria-label="Código da DSL" placeholder="Escreva um processo ou carregue um exemplo…"></textarea>
+          <textarea id="fonte" spellcheck="false" wrap="off" aria-label="Código da DSL" placeholder="Escreva um processo ou carregue um exemplo…"></textarea>
         </div>
       </section>
 
-      <section class="pane preview-pane" aria-labelledby="preview-title">
+      <section id="previewPane" class="pane preview-pane" aria-labelledby="preview-title">
         <div class="pane-header preview-header">
           <div>
             <span class="pane-kicker">Modelo validado</span>
             <h2 id="preview-title">Prévia do processo</h2>
           </div>
           <div class="zoom-controls" aria-label="Controles de zoom">
-            <button id="zoomMenos" type="button" aria-label="Diminuir zoom">−</button>
-            <span id="zoomValor">100%</span>
-            <button id="zoomMais" type="button" aria-label="Aumentar zoom">+</button>
+            <button id="zoomMenos" type="button" aria-label="Diminuir zoom" disabled>−</button>
+            <span id="zoomValor">—</span>
+            <button id="zoomMais" type="button" aria-label="Aumentar zoom" disabled>+</button>
+            <button id="ajustarPreview" class="preview-action" type="button" aria-label="Ajustar diagrama à área visível" disabled>Ajustar</button>
+            <button id="expandirPreview" class="preview-action" type="button" aria-haspopup="dialog" aria-controls="previewDialog" disabled>Expandir</button>
           </div>
         </div>
-        <div id="preview" class="preview-stage">
+        <div id="preview" class="preview-stage" role="region" aria-label="Área do diagrama" tabindex="0">
           <div class="empty-state">
-            <span class="empty-mark" aria-hidden="true">◇</span>
             <p>Nenhum processo analisado</p>
             <span>Execute a análise para visualizar o grafo.</span>
           </div>
         </div>
-        <div class="preview-note">Visualização acadêmica baseada na AST validada.</div>
       </section>
     </section>
 
@@ -96,6 +96,8 @@
       <div id="saida" class="analysis-content" role="tabpanel" aria-labelledby="tab-saida"><div class="empty-inline">O arquivo compilado aparecerá aqui.</div></div>
     </section>
   </main>
+
+  <dialog id="previewDialog" class="preview-dialog" aria-labelledby="preview-title"></dialog>
 
   <footer class="statusbar" aria-live="polite">
     <span class="status-dot" aria-hidden="true"></span>
